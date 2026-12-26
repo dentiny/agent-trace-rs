@@ -18,6 +18,8 @@ pub use normalizer::{AntigravityNormalizer, ANTIGRAVITY_HARNESS};
 pub use normalizer::{ClaudeCodeNormalizer, CLAUDE_CODE_HARNESS};
 #[cfg(feature = "codex")]
 pub use normalizer::{CodexNormalizer, CODEX_HARNESS};
+#[cfg(feature = "cursor")]
+pub use normalizer::{CursorNormalizer, CURSOR_HARNESS};
 pub use session::{
     NormalizedSession, NormalizedStep, ParsedLine, SessionMetadata, TrajectoryBuilder,
 };

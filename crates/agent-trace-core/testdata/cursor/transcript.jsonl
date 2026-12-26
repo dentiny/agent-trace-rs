@@ -1,0 +1,4 @@
+{"role":"user","timestamp":"2026-12-25T13:00:00Z","cwd":"/repo","gitBranch":"main","message":{"content":[{"type":"text","text":"Explain src/lib.rs"}]}}
+{"role":"assistant","timestamp":"2026-12-25T13:00:01Z","message":{"model":"claude-opus-4","content":[{"type":"thinking","thinking":"Inspecting crate root"},{"type":"text","text":"Reading lib.rs"},{"type":"tool_use","id":"call_r1","name":"Read","input":{"path":"src/lib.rs"}}],"usage":{"input_tokens":64,"cache_read_input_tokens":32,"output_tokens":18}}}
+{"role":"user","timestamp":"2026-12-25T13:00:02Z","message":{"content":[{"type":"tool_result","tool_use_id":"call_r1","content":"pub mod atif;"}]}}
+{"role":"assistant","timestamp":"2026-12-25T13:00:03Z","message":{"model":"claude-opus-4","content":[{"type":"text","text":"It exports the atif module."}],"usage":{"input_tokens":90,"output_tokens":12}}}

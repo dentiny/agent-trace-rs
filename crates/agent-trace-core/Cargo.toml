@@ -9,10 +9,11 @@ repository.workspace = true
 
 [features]
 default = ["all-harnesses"]
-all-harnesses = ["antigravity", "claude-code", "codex"]
+all-harnesses = ["antigravity", "claude-code", "codex", "cursor"]
 antigravity = []
 claude-code = []
 codex = []
+cursor = []
 
 [dependencies]
 serde.workspace = true

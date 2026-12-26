@@ -6,6 +6,8 @@ pub mod antigravity;
 pub mod claude_code;
 #[cfg(feature = "codex")]
 pub mod codex;
+#[cfg(feature = "cursor")]
+pub mod cursor;
 pub mod generic;
 pub(crate) mod json_helpers;
 
@@ -17,6 +19,8 @@ pub use antigravity::{AntigravityNormalizer, ANTIGRAVITY_HARNESS};
 pub use claude_code::{ClaudeCodeNormalizer, CLAUDE_CODE_HARNESS};
 #[cfg(feature = "codex")]
 pub use codex::{CodexNormalizer, CODEX_HARNESS};
+#[cfg(feature = "cursor")]
+pub use cursor::{CursorNormalizer, CURSOR_HARNESS};
 pub use generic::GenericJsonlNormalizer;
 
 use crate::error::Result;
@@ -128,6 +132,10 @@ pub fn create_normalizer(harness: &str) -> Box<dyn TraceNormalizer> {
     #[cfg(feature = "codex")]
     if harness == CODEX_HARNESS {
         return Box::new(CodexNormalizer);
+    }
+    #[cfg(feature = "cursor")]
+    if harness == CURSOR_HARNESS {
+        return Box::new(CursorNormalizer);
     }
 
     Box::new(GenericJsonlNormalizer::new(harness))
