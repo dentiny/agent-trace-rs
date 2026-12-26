@@ -6,8 +6,8 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::delta::{NormalizedTraceStep, SessionMetadataUpdate};
 use crate::error::{Result, TraceError};
+use crate::session::{NormalizedStep, SessionMetadata};
 
 /// Target ATIF schema version emitted by serializers in this crate.
 pub const ATIF_SCHEMA_VERSION: &str = "ATIF-v1.8";
@@ -303,11 +303,11 @@ pub struct AtifTrajectory {
 
 impl AtifTrajectory {
     /// Construct an ATIF-v1.8 trajectory document from normalized steps and session metadata.
-    pub fn from_normalized(
+    pub fn from_steps(
         harness: impl Into<String>,
         session_id: impl Into<String>,
-        meta: &SessionMetadataUpdate,
-        steps: &[NormalizedTraceStep],
+        meta: &SessionMetadata,
+        steps: &[NormalizedStep],
         first_step_id: i64,
     ) -> Self {
         let mut atif_steps = Vec::with_capacity(steps.len());
@@ -424,7 +424,7 @@ pub fn serialize_observation_json(
 /// # Errors
 ///
 /// Returns [`TraceError::Json`] if `serde_json` serialization fails.
-pub fn serialize_step_json(step: &NormalizedTraceStep, step_id: i64) -> Result<String> {
+pub fn serialize_step_json(step: &NormalizedStep, step_id: i64) -> Result<String> {
     let atif_step = step.to_atif_step(step_id);
     Ok(serde_json::to_string(&atif_step)?)
 }
@@ -437,12 +437,11 @@ pub fn serialize_step_json(step: &NormalizedTraceStep, step_id: i64) -> Result<S
 pub fn serialize_trajectory_json(
     harness: &str,
     session_id: &str,
-    meta: &SessionMetadataUpdate,
-    steps: &[NormalizedTraceStep],
+    meta: &SessionMetadata,
+    steps: &[NormalizedStep],
     first_step_id: i64,
 ) -> Result<String> {
-    let trajectory =
-        AtifTrajectory::from_normalized(harness, session_id, meta, steps, first_step_id);
+    let trajectory = AtifTrajectory::from_steps(harness, session_id, meta, steps, first_step_id);
     Ok(serde_json::to_string(&trajectory)?)
 }
 
@@ -488,12 +487,7 @@ mod tests {
 
     #[test]
     fn step_json_matches_atif_v1_8_wire_format() {
-        let step = NormalizedTraceStep {
-            file_key: "/tmp/ag.jsonl".to_owned(),
-            harness: "antigravity".to_owned(),
-            session_id: "ag_real".to_owned(),
-            generation: 1,
-            line_offset: 0,
+        let step = NormalizedStep {
             timestamp: None,
             source: AtifSource::Agent,
             model_name: Some("gemini-3".to_owned()),
@@ -541,23 +535,17 @@ mod tests {
 
     #[test]
     fn trajectory_aggregates_final_metrics_and_validates() {
-        let meta = SessionMetadataUpdate {
-            harness: "claude-code".to_owned(),
-            session_id: "sess-1".to_owned(),
+        let meta = SessionMetadata {
             model_name: Some("claude-sonnet-4".to_owned()),
-            ..SessionMetadataUpdate::default()
+            ..SessionMetadata::default()
         };
         let steps = vec![
-            NormalizedTraceStep {
-                harness: "claude-code".to_owned(),
-                session_id: "sess-1".to_owned(),
+            NormalizedStep {
                 source: AtifSource::User,
                 message: "hi".to_owned(),
-                ..NormalizedTraceStep::default()
+                ..NormalizedStep::default()
             },
-            NormalizedTraceStep {
-                harness: "claude-code".to_owned(),
-                session_id: "sess-1".to_owned(),
+            NormalizedStep {
                 source: AtifSource::Agent,
                 model_name: Some("claude-sonnet-4".to_owned()),
                 message: "hello".to_owned(),
@@ -567,11 +555,11 @@ mod tests {
                     output_tokens: Some(25),
                     cost_usd: Some(0.01),
                 },
-                ..NormalizedTraceStep::default()
+                ..NormalizedStep::default()
             },
         ];
 
-        let trajectory = AtifTrajectory::from_normalized("claude-code", "sess-1", &meta, &steps, 1);
+        let trajectory = AtifTrajectory::from_steps("claude-code", "sess-1", &meta, &steps, 1);
         trajectory.validate().unwrap();
         assert_eq!(trajectory.schema_version, ATIF_SCHEMA_VERSION);
         assert_eq!(trajectory.steps.len(), 2);
@@ -593,13 +581,13 @@ mod tests {
 
     #[test]
     fn trajectory_omits_final_metrics_when_no_step_reports_usage() {
-        let meta = SessionMetadataUpdate::default();
-        let steps = vec![NormalizedTraceStep {
+        let meta = SessionMetadata::default();
+        let steps = vec![NormalizedStep {
             source: AtifSource::User,
             message: "ping".to_owned(),
-            ..NormalizedTraceStep::default()
+            ..NormalizedStep::default()
         }];
-        let trajectory = AtifTrajectory::from_normalized("cursor", "s1", &meta, &steps, 1);
+        let trajectory = AtifTrajectory::from_steps("cursor", "s1", &meta, &steps, 1);
         assert!(trajectory.final_metrics.is_none());
         let json_str = serde_json::to_string(&trajectory).unwrap();
         assert!(!json_str.contains("final_metrics"));

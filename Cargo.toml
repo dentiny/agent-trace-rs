@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/agent-trace-core"]
+members = ["crates/agent-trace-core", "crates/agent-trace-tail"]
 resolver = "2"
 
 [workspace.package]
