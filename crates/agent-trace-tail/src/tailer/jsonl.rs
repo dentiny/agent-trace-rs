@@ -41,42 +41,43 @@ pub(crate) trait JsonlDiscoveryHooks {
     }
 }
 
-/// Recursively walk `root_dir`, or emit a single stream when `root_dir` is a `.jsonl` file,
-/// via `hooks`.
+/// Emit a single trace stream for an explicit `.jsonl` file path via `hooks`.
+pub(crate) fn discover_single_jsonl_file<H: JsonlDiscoveryHooks>(
+    hooks: &H,
+    file_path: &Path,
+    out: &mut Vec<DiscoveredTraceStream>,
+) -> Result<()> {
+    let is_jsonl = file_path
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().ends_with(TRACE_JSONL_SUFFIX));
+    if !is_jsonl {
+        return Err(TailError::InvalidInput(format!(
+            "single-file trace root '{}' must end with '{TRACE_JSONL_SUFFIX}'",
+            file_path.display()
+        )));
+    }
+    let rel_parts: Vec<String> = file_path
+        .components()
+        .filter_map(|c| match c {
+            Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect();
+    let session_id = hooks.extract_session_id(file_path, &rel_parts);
+    if let Some(stream) = try_build_single_file_stream(hooks.harness_name(), session_id, file_path)
+    {
+        out.push(stream);
+    }
+    Ok(())
+}
+
+/// Recursively walk `root_dir`, emitting discovered `.jsonl` streams via `hooks`.
 pub(crate) fn walk_jsonl_dir<H: JsonlDiscoveryHooks>(
     hooks: &H,
     root_dir: &Path,
     default_layout: bool,
     out: &mut Vec<DiscoveredTraceStream>,
 ) -> Result<()> {
-    if root_dir.is_file() {
-        let is_jsonl = root_dir
-            .file_name()
-            .is_some_and(|n| n.to_string_lossy().ends_with(TRACE_JSONL_SUFFIX));
-        if !is_jsonl {
-            return Err(TailError::InvalidInput(format!(
-                "single-file trace root '{}' must end with '{TRACE_JSONL_SUFFIX}'",
-                root_dir.display()
-            )));
-        }
-        let rel_parts: Vec<String> = root_dir
-            .components()
-            .filter_map(|c| match c {
-                Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
-                _ => None,
-            })
-            .collect();
-        if hooks.should_include_file(&rel_parts, default_layout) {
-            let session_id = hooks.extract_session_id(root_dir, &rel_parts);
-            if let Some(stream) =
-                try_build_single_file_stream(hooks.harness_name(), session_id, root_dir)
-            {
-                out.push(stream);
-            }
-        }
-        return Ok(());
-    }
-
     let mut rel_parts = Vec::new();
     walk_recursive(hooks, root_dir, default_layout, &mut rel_parts, out)
 }
@@ -229,6 +230,10 @@ impl TraceTailer for GenericJsonlTailer {
         out: &mut Vec<DiscoveredTraceStream>,
     ) -> Result<()> {
         walk_jsonl_dir(self, root_dir, default_layout, out)
+    }
+
+    fn discover_file(&self, file_path: &Path, out: &mut Vec<DiscoveredTraceStream>) -> Result<()> {
+        discover_single_jsonl_file(self, file_path, out)
     }
 
     fn read_delta(

@@ -6,7 +6,9 @@ use uuid::Uuid;
 
 use crate::error::Result;
 use crate::fs_utils::default_session_id;
-use crate::tailer::jsonl::{read_single_file_delta, walk_jsonl_dir, JsonlDiscoveryHooks};
+use crate::tailer::jsonl::{
+    discover_single_jsonl_file, read_single_file_delta, walk_jsonl_dir, JsonlDiscoveryHooks,
+};
 use crate::tailer::TraceTailer;
 use crate::types::{DiscoveredTraceStream, FileWatermarkState, ReadOptions, TraceDeltaBatch};
 
@@ -53,6 +55,10 @@ impl TraceTailer for CodexTailer {
         out: &mut Vec<DiscoveredTraceStream>,
     ) -> Result<()> {
         walk_jsonl_dir(self, root_dir, default_layout, out)
+    }
+
+    fn discover_file(&self, file_path: &Path, out: &mut Vec<DiscoveredTraceStream>) -> Result<()> {
+        discover_single_jsonl_file(self, file_path, out)
     }
 
     fn read_delta(

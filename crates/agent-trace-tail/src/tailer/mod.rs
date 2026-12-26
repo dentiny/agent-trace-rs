@@ -52,6 +52,21 @@ pub trait TraceTailer: Send + Sync {
         out: &mut Vec<DiscoveredTraceStream>,
     ) -> Result<()>;
 
+    /// Discover a single trace stream from an explicit file path.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TailError::InvalidInput`] if this tailer does not support single-file discovery
+    /// or the file does not match the harness's expected format, or [`TailError::Io`] on I/O
+    /// errors.
+    fn discover_file(&self, file_path: &Path, _out: &mut Vec<DiscoveredTraceStream>) -> Result<()> {
+        Err(TailError::InvalidInput(format!(
+            "harness '{}' does not support single-file trace root '{}'",
+            self.name(),
+            file_path.display()
+        )))
+    }
+
     /// Read newly-appended complete JSONL records from `stream`, resuming from `existing`.
     ///
     /// # Errors
@@ -139,7 +154,11 @@ pub fn discover_streams(
         let tailer = create_tailer(harness_name);
         if let Some(path) = root_dir {
             let resolved = resolve_existing_path(path)?;
-            tailer.discover(&resolved, false, &mut streams)?;
+            if resolved.is_file() {
+                tailer.discover_file(&resolved, &mut streams)?;
+            } else {
+                tailer.discover(&resolved, false, &mut streams)?;
+            }
         } else {
             let home = resolve_home_dir(home_dir)?;
             let target_dir = tailer.default_root(&home).ok_or_else(|| {
