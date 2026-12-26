@@ -1,1 +1,15 @@
 //! Multi-harness coding-agent trace discovery and incremental watermark delta reader.
+
+pub mod error;
+pub(crate) mod fs_utils;
+pub mod tailer;
+pub mod types;
+
+pub use error::{Result, TailError};
+pub use tailer::{
+    builtin_tailers, create_tailer, discover_streams, read_deltas, GenericJsonlTailer, TraceTailer,
+};
+pub use types::{
+    DiscoveredTraceStream, FileWatermarkState, TraceDeltaBatch, TraceDeltaLine, TRACE_JSONL_SUFFIX,
+    TRACE_PREFIX_HASH_BYTES,
+};
