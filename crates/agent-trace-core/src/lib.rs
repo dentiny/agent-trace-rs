@@ -2,6 +2,7 @@
 
 pub mod atif;
 pub mod error;
+pub mod normalizer;
 pub mod session;
 
 pub use atif::{
@@ -10,6 +11,7 @@ pub use atif::{
     AtifTrajectory, ATIF_SCHEMA_VERSION,
 };
 pub use error::{Result, TraceError};
+pub use normalizer::{create_normalizer, GenericJsonlNormalizer, TraceNormalizer};
 pub use session::{
     NormalizedSession, NormalizedStep, ParsedLine, SessionMetadata, TrajectoryBuilder,
 };
