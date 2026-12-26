@@ -1,5 +1,7 @@
 //! Pluggable multi-harness JSONL-to-ATIF-v1.8 normalizers.
 
+#[cfg(feature = "antigravity")]
+pub mod antigravity;
 #[cfg(feature = "claude-code")]
 pub mod claude_code;
 #[cfg(feature = "codex")]
@@ -9,6 +11,8 @@ pub(crate) mod json_helpers;
 
 use std::io::BufRead;
 
+#[cfg(feature = "antigravity")]
+pub use antigravity::{AntigravityNormalizer, ANTIGRAVITY_HARNESS};
 #[cfg(feature = "claude-code")]
 pub use claude_code::{ClaudeCodeNormalizer, CLAUDE_CODE_HARNESS};
 #[cfg(feature = "codex")]
@@ -113,6 +117,10 @@ where
 /// Create a normalizer for `harness`, falling back to [`GenericJsonlNormalizer`] for
 /// custom or unrecognized (or feature-disabled) harness names.
 pub fn create_normalizer(harness: &str) -> Box<dyn TraceNormalizer> {
+    #[cfg(feature = "antigravity")]
+    if harness == ANTIGRAVITY_HARNESS {
+        return Box::new(AntigravityNormalizer);
+    }
     #[cfg(feature = "claude-code")]
     if harness == CLAUDE_CODE_HARNESS {
         return Box::new(ClaudeCodeNormalizer);
