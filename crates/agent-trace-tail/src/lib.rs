@@ -1,4 +1,31 @@
 //! Multi-harness coding-agent trace discovery and incremental watermark delta reader.
+//!
+//! # Quick Start
+//!
+//! ```rust
+//! use std::collections::HashMap;
+//! use agent_trace_tail::{discover_streams, read_deltas, FileWatermarkState};
+//!
+//! let dir = tempfile::tempdir().unwrap();
+//! std::fs::write(
+//!     dir.path().join("sess-1.jsonl"),
+//!     "{\"role\":\"user\",\"content\":\"hello\"}\n",
+//! )
+//! .unwrap();
+//!
+//! let streams = discover_streams(Some(dir.path()), Some("my-harness"), None).unwrap();
+//! let mut watermarks: HashMap<String, FileWatermarkState> = HashMap::new();
+//! let batch = read_deltas(&streams, &watermarks).unwrap();
+//! assert_eq!(batch.lines.len(), 1);
+//! assert_eq!(batch.lines[0].session_id, "sess-1");
+//!
+//! for wm in batch.updated_watermarks {
+//!     watermarks.insert(wm.file_key.clone(), wm);
+//! }
+//! // Subsequent reads with unchanged files return an empty delta batch.
+//! let empty = read_deltas(&streams, &watermarks).unwrap();
+//! assert!(empty.lines.is_empty());
+//! ```
 
 pub mod error;
 pub(crate) mod framing;

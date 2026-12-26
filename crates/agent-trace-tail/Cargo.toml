@@ -6,6 +6,11 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+documentation = "https://docs.rs/agent-trace-tail"
+keywords.workspace = true
+categories.workspace = true
 
 [features]
 default = ["all-harnesses"]
@@ -22,6 +27,7 @@ thiserror.workspace = true
 uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
+agent-trace-core = { path = "../agent-trace-core" }
 serde_json.workspace = true
 tempfile.workspace = true
 
@@ -43,3 +49,7 @@ required-features = ["codex"]
 [[test]]
 name = "cursor_tail"
 required-features = ["cursor"]
+
+[[test]]
+name = "e2e_pipeline"
+required-features = ["all-harnesses"]
