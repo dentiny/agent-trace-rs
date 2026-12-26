@@ -12,6 +12,14 @@ pub enum TraceError {
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
 
+    /// Failed while reading from a streaming input source.
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+
+    /// A JSONL line was not a valid JSON object record.
+    #[error("malformed trace line: {0}")]
+    MalformedLine(String),
+
     /// An unrecognized strict ATIF source value was encountered.
     #[error("invalid ATIF source '{0}': expected 'system', 'user', or 'agent'")]
     InvalidSource(String),
