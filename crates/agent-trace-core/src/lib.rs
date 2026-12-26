@@ -2,6 +2,7 @@
 
 pub mod atif;
 pub mod error;
+pub mod session;
 
 pub use atif::{
     serialize_observation_json, serialize_tool_calls_json, AtifAgent, AtifFinalMetrics,
@@ -9,3 +10,6 @@ pub use atif::{
     AtifTrajectory, ATIF_SCHEMA_VERSION,
 };
 pub use error::{Result, TraceError};
+pub use session::{
+    NormalizedSession, NormalizedStep, ParsedLine, SessionMetadata, TrajectoryBuilder,
+};
