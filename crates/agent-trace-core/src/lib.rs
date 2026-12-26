@@ -24,9 +24,9 @@ pub mod normalizer;
 pub mod session;
 
 pub use atif::{
-    serialize_observation_json, serialize_tool_calls_json, AtifAgent, AtifFinalMetrics,
+    get_role, serialize_observation_json, serialize_tool_calls_json, AtifAgent, AtifFinalMetrics,
     AtifMetrics, AtifObservation, AtifObservationResult, AtifSource, AtifStep, AtifToolCall,
-    AtifTrajectory, ATIF_SCHEMA_VERSION,
+    AtifTrajectory, Role, ATIF_SCHEMA_VERSION,
 };
 pub use error::{Result, TraceError};
 pub use normalizer::{create_normalizer, GenericJsonlNormalizer, TraceNormalizer};

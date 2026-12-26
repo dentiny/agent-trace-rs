@@ -15,26 +15,39 @@ pub(crate) fn emit_complete_jsonl_lines(
     out_lines: &mut Vec<TraceDeltaLine>,
 ) -> usize {
     let mut line_start = 0usize;
-    for (pos, &byte) in delta_buf.iter().enumerate() {
-        if byte != b'\n' {
-            continue;
-        }
-        let raw_len = pos - line_start + 1;
+    while let Some(rel_nl) = delta_buf[line_start..].iter().position(|&b| b == b'\n') {
+        let pos = line_start + rel_nl;
+        let raw_len = rel_nl + 1;
         let carry_bytes = carry_over.len();
         let total_bytes = u64::try_from(raw_len + carry_bytes).unwrap_or(u64::MAX);
 
-        let mut line_bytes = if carry_over.is_empty() {
-            Vec::with_capacity(pos - line_start)
+        let line = if carry_over.is_empty() {
+            let mut slice = &delta_buf[line_start..pos];
+            if slice.last() == Some(&b'\r') {
+                slice = &slice[..slice.len() - 1];
+            }
+            if slice.is_empty() {
+                None
+            } else {
+                Some(String::from_utf8_lossy(slice).into_owned())
+            }
         } else {
-            std::mem::take(carry_over)
+            let mut line_bytes = std::mem::take(carry_over);
+            line_bytes.extend_from_slice(&delta_buf[line_start..pos]);
+            if line_bytes.last() == Some(&b'\r') {
+                line_bytes.pop();
+            }
+            if line_bytes.is_empty() {
+                None
+            } else {
+                Some(
+                    String::from_utf8(line_bytes)
+                        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
+                )
+            }
         };
-        line_bytes.extend_from_slice(&delta_buf[line_start..pos]);
-        if line_bytes.last() == Some(&b'\r') {
-            line_bytes.pop();
-        }
 
-        if !line_bytes.is_empty() {
-            let line = String::from_utf8_lossy(&line_bytes).into_owned();
+        if let Some(line) = line {
             let line_offset = base_offset
                 .saturating_add(u64::try_from(line_start).unwrap_or(u64::MAX))
                 .saturating_sub(u64::try_from(carry_bytes).unwrap_or(u64::MAX));

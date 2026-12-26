@@ -1,6 +1,7 @@
+mod common;
+
 use std::collections::HashMap;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
 
 use agent_trace_tail::{discover_streams, read_deltas, FileWatermarkState};
 use tempfile::TempDir;
@@ -51,19 +52,13 @@ fn cursor_discovers_only_agent_transcripts_in_default_layout_and_reads_deltas() 
     let batch1 = read_deltas(&streams, &watermarks).unwrap();
     assert_eq!(batch1.lines.len(), 3);
     assert_eq!(batch1.updated_watermarks.len(), 3);
-    for wm in batch1.updated_watermarks {
-        watermarks.insert(wm.file_key.clone(), wm);
-    }
+    common::apply_watermarks(&mut watermarks, &batch1);
 
     // Append to flat transcript and confirm only that new line is read.
-    {
-        let mut f = OpenOptions::new().append(true).open(&flat_file).unwrap();
-        writeln!(
-            f,
-            "{{\"role\":\"assistant\",\"message\":{{\"content\":[{{\"type\":\"text\",\"text\":\"reply\"}}]}}}}"
-        )
-        .unwrap();
-    }
+    common::append_bytes(
+        &flat_file,
+        b"{\"role\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"reply\"}]}}\n",
+    );
     let streams2 = discover_streams(None, Some("cursor"), Some(home.path())).unwrap();
     let batch2 = read_deltas(&streams2, &watermarks).unwrap();
     assert_eq!(batch2.lines.len(), 1);

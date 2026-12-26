@@ -1,6 +1,7 @@
+mod common;
+
 use std::collections::HashMap;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
 
 use agent_trace_tail::{discover_streams, read_deltas, FileWatermarkState};
 use tempfile::TempDir;
@@ -41,19 +42,13 @@ fn codex_discovers_default_home_extracts_uuid_and_reads_incremental_deltas() {
     let batch1 = read_deltas(&streams, &watermarks).unwrap();
     assert_eq!(batch1.lines.len(), 2);
     assert_eq!(batch1.updated_watermarks.len(), 2);
-    for wm in batch1.updated_watermarks {
-        watermarks.insert(wm.file_key.clone(), wm);
-    }
+    common::apply_watermarks(&mut watermarks, &batch1);
 
     // Append to rollout file and verify only the newly appended line is emitted.
-    {
-        let mut f = OpenOptions::new().append(true).open(&rollout_file).unwrap();
-        writeln!(
-            f,
-            "{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"token_count\"}}}}"
-        )
-        .unwrap();
-    }
+    common::append_bytes(
+        &rollout_file,
+        b"{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\"}}\n",
+    );
     let streams2 = discover_streams(None, Some("codex"), Some(home.path())).unwrap();
     let batch2 = read_deltas(&streams2, &watermarks).unwrap();
     assert_eq!(batch2.lines.len(), 1);

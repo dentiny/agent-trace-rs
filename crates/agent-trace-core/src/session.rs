@@ -33,34 +33,30 @@ pub struct NormalizedStep {
 }
 
 impl NormalizedStep {
-    /// Convert this step into an ATIF-v1.8 wire [`AtifStep`] with the given 1-based `step_id`.
-    pub fn to_atif_step(&self, step_id: i64) -> AtifStep {
-        let observation = if self.observations.is_empty() {
-            None
-        } else {
-            Some(AtifObservation {
-                results: self.observations.clone(),
-            })
-        };
-
-        let metrics = if self.metrics.is_empty() {
-            None
-        } else {
-            Some(self.metrics.clone())
-        };
+    /// Consume this step and convert it into an ATIF-v1.8 wire [`AtifStep`] without cloning.
+    pub fn into_atif_step(self, step_id: i64) -> AtifStep {
+        let observation = (!self.observations.is_empty()).then_some(AtifObservation {
+            results: self.observations,
+        });
+        let metrics = (!self.metrics.is_empty()).then_some(self.metrics);
 
         AtifStep {
             step_id,
-            timestamp: self.timestamp.clone().filter(|s| !s.is_empty()),
+            timestamp: self.timestamp.filter(|s| !s.is_empty()),
             source: self.source,
-            model_name: self.model_name.clone().filter(|s| !s.is_empty()),
-            message: self.message.clone(),
-            reasoning_content: self.reasoning_content.clone().filter(|s| !s.is_empty()),
-            tool_calls: self.tool_calls.clone(),
+            model_name: self.model_name.filter(|s| !s.is_empty()),
+            message: self.message,
+            reasoning_content: self.reasoning_content.filter(|s| !s.is_empty()),
+            tool_calls: self.tool_calls,
             observation,
             metrics,
-            extra: self.extra.clone().filter(|m| !m.is_empty()),
+            extra: self.extra.filter(|m| !m.is_empty()),
         }
+    }
+
+    /// Convert this step into an ATIF-v1.8 wire [`AtifStep`] with the given 1-based `step_id`.
+    pub fn to_atif_step(&self, step_id: i64) -> AtifStep {
+        self.clone().into_atif_step(step_id)
     }
 
     /// Serialize this normalized step into a compact ATIF-v1.8 step JSON object.
@@ -145,6 +141,33 @@ impl SessionMetadata {
             }
         }
     }
+
+    /// Move non-empty fields from an owned `other` into `self` without extra string allocations.
+    pub(crate) fn merge_from_owned(&mut self, other: Self) {
+        move_if_non_empty(&mut self.session_id, other.session_id);
+        move_if_non_empty(&mut self.workspace_uri, other.workspace_uri);
+        move_if_non_empty(&mut self.git_repo, other.git_repo);
+        move_if_non_empty(&mut self.git_branch, other.git_branch);
+        move_if_non_empty(&mut self.title, other.title);
+        move_if_non_empty(&mut self.parent_session_id, other.parent_session_id);
+        move_if_non_empty(&mut self.model_provider, other.model_provider);
+        move_if_non_empty(&mut self.model_name, other.model_name);
+
+        if let Some(ts) = other.first_event_ts.filter(|s| !s.is_empty()) {
+            if non_empty(self.first_event_ts.as_deref())
+                .is_none_or(|existing| ts.as_str() < existing)
+            {
+                self.first_event_ts = Some(ts);
+            }
+        }
+        if let Some(ts) = other.last_event_ts.filter(|s| !s.is_empty()) {
+            if non_empty(self.last_event_ts.as_deref())
+                .is_none_or(|existing| ts.as_str() > existing)
+            {
+                self.last_event_ts = Some(ts);
+            }
+        }
+    }
 }
 
 fn non_empty(s: Option<&str>) -> Option<&str> {
@@ -154,6 +177,12 @@ fn non_empty(s: Option<&str>) -> Option<&str> {
 fn overwrite_if_non_empty(target: &mut Option<String>, incoming: Option<&str>) {
     if let Some(val) = non_empty(incoming) {
         *target = Some(val.to_owned());
+    }
+}
+
+fn move_if_non_empty(target: &mut Option<String>, incoming: Option<String>) {
+    if let Some(val) = incoming.filter(|s| !s.is_empty()) {
+        *target = Some(val);
     }
 }
 
@@ -219,7 +248,7 @@ impl TrajectoryBuilder {
     pub fn push_parsed_line(&mut self, parsed: ParsedLine) {
         self.steps.extend(parsed.steps);
         if let Some(meta) = parsed.metadata {
-            self.metadata.merge_from(&meta);
+            self.metadata.merge_from_owned(meta);
         }
     }
 
@@ -276,9 +305,28 @@ impl TrajectoryBuilder {
         AtifTrajectory::new(agent, resolved_session_id, atif_steps)
     }
 
-    /// Consume the builder and return a [`NormalizedSession`].
+    /// Consume the builder and return a [`NormalizedSession`] without cloning accumulated steps.
     pub fn finish(self) -> NormalizedSession {
-        let trajectory = self.build_trajectory();
+        let resolved_session_id = if self.session_id.is_empty() {
+            self.metadata.session_id.clone().unwrap_or_default()
+        } else {
+            self.session_id
+        };
+        let agent = AtifAgent {
+            name: self.harness,
+            model_name: self.metadata.model_name.clone().filter(|m| !m.is_empty()),
+        };
+        let first_step_id = self.first_step_id;
+        let atif_steps = self
+            .steps
+            .into_iter()
+            .enumerate()
+            .map(|(offset, step)| {
+                let step_id = first_step_id + i64::try_from(offset).unwrap_or(i64::MAX);
+                step.into_atif_step(step_id)
+            })
+            .collect();
+        let trajectory = AtifTrajectory::new(agent, resolved_session_id, atif_steps);
         NormalizedSession {
             trajectory,
             metadata: self.metadata,

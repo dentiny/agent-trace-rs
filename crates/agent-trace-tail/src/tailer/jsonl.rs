@@ -6,8 +6,8 @@ use std::path::Path;
 use crate::error::Result;
 use crate::framing::emit_complete_jsonl_lines;
 use crate::fs_utils::{
-    compute_sha256_hex, metadata_mtime_ns, read_file_range, strip_jsonl_suffix,
-    try_build_single_file_stream,
+    compute_sha256_hex, default_session_id, metadata_mtime_ns, prefix_matches_previous,
+    read_delta_reusing_prefix, read_file_range, try_build_single_file_stream,
 };
 use crate::tailer::TraceTailer;
 use crate::types::{
@@ -37,15 +37,7 @@ pub(crate) trait JsonlDiscoveryHooks {
 
     /// Extract a session identifier from a discovered `.jsonl` file path.
     fn extract_session_id(&self, file_path: &Path, rel_parts: &[String]) -> String {
-        let filename = rel_parts.last().map_or_else(
-            || {
-                file_path
-                    .file_name()
-                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
-            },
-            Clone::clone,
-        );
-        strip_jsonl_suffix(&filename).to_owned()
+        default_session_id(file_path, rel_parts)
     }
 }
 
@@ -126,20 +118,14 @@ pub(crate) fn read_single_file_delta(
     let (generation, start_offset) = match existing {
         None => (1, 0),
         Some(wm) => {
-            let mut rewritten = file_size < wm.acked_offset || file_size < wm.last_size;
-            if !rewritten && wm.last_size > 0 {
-                if let Some(prev_hash) = wm.prefix_4k_sha256.as_deref().filter(|s| !s.is_empty()) {
-                    let prev_prefix_len = usize::try_from(wm.last_size)
-                        .unwrap_or(TRACE_PREFIX_HASH_BYTES)
-                        .min(TRACE_PREFIX_HASH_BYTES);
-                    if prefix_buf.len() < prev_prefix_len {
-                        rewritten = true;
-                    } else {
-                        let prev_slice_hash = compute_sha256_hex(&prefix_buf[..prev_prefix_len]);
-                        rewritten = prev_slice_hash != prev_hash;
-                    }
-                }
-            }
+            let rewritten = file_size < wm.acked_offset
+                || file_size < wm.last_size
+                || !prefix_matches_previous(
+                    &prefix_buf,
+                    &current_prefix_hash,
+                    wm.last_size,
+                    wm.prefix_4k_sha256.as_deref(),
+                );
             if rewritten {
                 (wm.generation + 1, 0)
             } else {
@@ -148,7 +134,7 @@ pub(crate) fn read_single_file_delta(
         }
     };
 
-    let delta_buf = read_file_range(&mut file, start_offset, file_size)?;
+    let delta_buf = read_delta_reusing_prefix(&mut file, start_offset, file_size, prefix_buf)?;
     let mut unused_carry = Vec::new();
     let consumed = emit_complete_jsonl_lines(
         stream,

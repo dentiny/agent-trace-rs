@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::error::Result;
-use crate::fs_utils::strip_jsonl_suffix;
+use crate::fs_utils::default_session_id;
 use crate::tailer::jsonl::{read_single_file_delta, walk_jsonl_dir, JsonlDiscoveryHooks};
 use crate::tailer::TraceTailer;
 use crate::types::{DiscoveredTraceStream, FileWatermarkState, TraceDeltaBatch};
@@ -23,15 +23,7 @@ impl JsonlDiscoveryHooks for ClaudeCodeTailer {
         if rel_parts.len() >= 3 && rel_parts[rel_parts.len() - 2] == "subagents" {
             return rel_parts[rel_parts.len() - 3].clone();
         }
-        let filename = rel_parts.last().map_or_else(
-            || {
-                file_path
-                    .file_name()
-                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
-            },
-            Clone::clone,
-        );
-        strip_jsonl_suffix(&filename).to_owned()
+        default_session_id(file_path, rel_parts)
     }
 }
 

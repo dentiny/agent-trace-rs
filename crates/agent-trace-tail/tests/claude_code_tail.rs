@@ -1,6 +1,7 @@
+mod common;
+
 use std::collections::HashMap;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
 
 use agent_trace_tail::{discover_streams, read_deltas, FileWatermarkState};
 use tempfile::TempDir;
@@ -44,19 +45,13 @@ fn claude_code_discovers_default_home_and_groups_subagents_under_parent_session(
     assert_eq!(batch1.lines.len(), 2);
     assert!(batch1.lines.iter().all(|l| l.session_id == "sess-123"));
     assert_eq!(batch1.updated_watermarks.len(), 2);
-    for wm in batch1.updated_watermarks {
-        watermarks.insert(wm.file_key.clone(), wm);
-    }
+    common::apply_watermarks(&mut watermarks, &batch1);
 
     // Append to subagent file only and verify incremental read emits just that line.
-    {
-        let mut f = OpenOptions::new().append(true).open(&sub_file).unwrap();
-        writeln!(
-            f,
-            "{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":\"sub-2\"}}}}"
-        )
-        .unwrap();
-    }
+    common::append_bytes(
+        &sub_file,
+        b"{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":\"sub-2\"}}\n",
+    );
     let filtered2 = discover_streams(None, Some("claude-code"), Some(home.path())).unwrap();
     let batch2 = read_deltas(&filtered2, &watermarks).unwrap();
     assert_eq!(batch2.lines.len(), 1);

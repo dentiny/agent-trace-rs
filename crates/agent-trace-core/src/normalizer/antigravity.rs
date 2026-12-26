@@ -21,24 +21,29 @@ pub const ANTIGRAVITY_HARNESS: &str = "antigravity";
 pub struct AntigravityNormalizer;
 
 impl TraceNormalizer for AntigravityNormalizer {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         ANTIGRAVITY_HARNESS
     }
 
     fn parse_line(&self, line: &str) -> Result<ParsedLine> {
-        let root = parse_json_object(line)?;
-        let content_obj = root.get("content").and_then(Value::as_object);
-        let parts = root
-            .get("parts")
-            .or_else(|| content_obj.and_then(|c| c.get("parts")))
-            .and_then(Value::as_array);
+        let mut root = parse_json_object(line)?;
+        let has_top_parts = root.get("parts").is_some_and(Value::is_array);
+        let has_nested_parts = root
+            .get("content")
+            .and_then(Value::as_object)
+            .and_then(|c| c.get("parts"))
+            .is_some_and(Value::is_array);
 
-        let Some(parts) = parts else {
+        if !has_top_parts && !has_nested_parts {
             return Ok(normalize_generic_object(root));
-        };
+        }
 
         let raw_role = get_str(&root, "role")
-            .or_else(|| content_obj.and_then(|c| get_str(c, "role")))
+            .or_else(|| {
+                root.get("content")
+                    .and_then(Value::as_object)
+                    .and_then(|c| get_str(c, "role"))
+            })
             .unwrap_or("");
 
         let mut step = NormalizedStep {
@@ -48,18 +53,28 @@ impl TraceNormalizer for AntigravityNormalizer {
             ..NormalizedStep::default()
         };
 
-        for part in parts {
-            if let Some(part_obj) = part.as_object() {
-                parse_gemini_part(part_obj, &mut step);
-            }
-        }
-
         if let Some(usage) = root
             .get("usageMetadata")
             .or_else(|| root.get("usage"))
             .or_else(|| root.get("metrics"))
         {
             parse_token_metrics(usage, &mut step.metrics);
+        }
+
+        let parts = if has_top_parts {
+            root.get_mut("parts").and_then(Value::as_array_mut)
+        } else {
+            root.get_mut("content")
+                .and_then(Value::as_object_mut)
+                .and_then(|c| c.get_mut("parts"))
+                .and_then(Value::as_array_mut)
+        };
+        if let Some(parts) = parts {
+            for part in parts {
+                if let Some(part_obj) = part.as_object_mut() {
+                    parse_gemini_part(part_obj, &mut step);
+                }
+            }
         }
 
         let metadata = metadata_from_step(&step);
@@ -70,7 +85,7 @@ impl TraceNormalizer for AntigravityNormalizer {
     }
 }
 
-fn parse_gemini_part(part: &Map<String, Value>, step: &mut NormalizedStep) {
+fn parse_gemini_part(part: &mut Map<String, Value>, step: &mut NormalizedStep) {
     let is_thought = part
         .get("thought")
         .and_then(Value::as_bool)
@@ -83,10 +98,10 @@ fn parse_gemini_part(part: &Map<String, Value>, step: &mut NormalizedStep) {
         }
     }
 
-    if let Some(fc) = part.get("functionCall").and_then(Value::as_object) {
-        let call_id = get_str(fc, "id").unwrap_or("");
-        let name = get_str(fc, "name").unwrap_or("");
-        let call = AtifToolCall::from_arguments_value(call_id, name, fc.get("args").cloned());
+    if let Some(fc) = part.get_mut("functionCall").and_then(Value::as_object_mut) {
+        let call_id = get_str(fc, "id").unwrap_or("").to_owned();
+        let name = get_str(fc, "name").unwrap_or("").to_owned();
+        let call = AtifToolCall::from_arguments_value(call_id, name, fc.remove("args"));
         step.tool_calls.push(call);
     }
 

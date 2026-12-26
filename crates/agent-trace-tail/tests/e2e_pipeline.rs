@@ -1,9 +1,10 @@
+mod common;
+
 use std::collections::HashMap;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
 use std::path::{Path, PathBuf};
 
-use agent_trace_core::{create_normalizer, AtifTrajectory, TrajectoryBuilder};
+use agent_trace_core::{create_normalizer, AtifTrajectory, TraceNormalizer, TrajectoryBuilder};
 use agent_trace_tail::{discover_streams, read_deltas, FileWatermarkState};
 use tempfile::TempDir;
 
@@ -64,14 +65,15 @@ fn full_home_discovery_tail_and_normalize_matches_all_fixture_trajectories() {
     let mut watermarks: HashMap<String, FileWatermarkState> = HashMap::new();
     let batch = read_deltas(&streams, &watermarks).unwrap();
     assert_eq!(batch.updated_watermarks.len(), 4);
-    for wm in batch.updated_watermarks {
-        watermarks.insert(wm.file_key.clone(), wm);
-    }
+    common::apply_watermarks(&mut watermarks, &batch);
 
-    // Group delta lines by (harness, session_id) and normalize into ATIF-v1.8 trajectories.
+    // Cache one normalizer per harness and assemble ATIF-v1.8 trajectories per session.
+    let mut normalizers: HashMap<&str, Box<dyn TraceNormalizer>> = HashMap::new();
     let mut builders: HashMap<(String, String), TrajectoryBuilder> = HashMap::new();
     for line in &batch.lines {
-        let normalizer = create_normalizer(&line.harness);
+        let normalizer = normalizers
+            .entry(line.harness.as_str())
+            .or_insert_with(|| create_normalizer(&line.harness));
         let builder = builders
             .entry((line.harness.clone(), line.session_id.clone()))
             .or_insert_with(|| TrajectoryBuilder::new(&line.harness, &line.session_id));
@@ -121,8 +123,7 @@ fn full_home_discovery_tail_and_normalize_matches_all_fixture_trajectories() {
     // Subsequent poll with unchanged files hits the fast path and produces no deltas.
     let streams2 = discover_streams(None, None, Some(home.path())).unwrap();
     let batch2 = read_deltas(&streams2, &watermarks).unwrap();
-    assert!(batch2.lines.is_empty());
-    assert!(batch2.updated_watermarks.is_empty());
+    assert!(batch2.is_empty());
 }
 
 #[test]
@@ -146,15 +147,10 @@ fn incremental_append_and_rewrite_generation_pipeline() {
         assert_eq!(line.generation, 1);
         builder.push_parsed_line(normalizer.parse_line(&line.line).unwrap());
     }
-    for wm in batch1.updated_watermarks {
-        watermarks.insert(wm.file_key.clone(), wm);
-    }
+    common::apply_watermarks(&mut watermarks, &batch1);
 
     // Pass 2: append remaining bytes and feed only incremental delta into the same builder.
-    {
-        let mut f = OpenOptions::new().append(true).open(&session_file).unwrap();
-        f.write_all(&full_bytes[split_at..]).unwrap();
-    }
+    common::append_bytes(&session_file, &full_bytes[split_at..]);
     let streams2 = discover_streams(Some(dir.path()), Some("claude-code"), None).unwrap();
     let batch2 = read_deltas(&streams2, &watermarks).unwrap();
     assert!(!batch2.lines.is_empty());
@@ -162,9 +158,7 @@ fn incremental_append_and_rewrite_generation_pipeline() {
         assert_eq!(line.generation, 1);
         builder.push_parsed_line(normalizer.parse_line(&line.line).unwrap());
     }
-    for wm in batch2.updated_watermarks {
-        watermarks.insert(wm.file_key.clone(), wm);
-    }
+    common::apply_watermarks(&mut watermarks, &batch2);
 
     let expected_json =
         fs::read_to_string(core_testdata("claude_code/expected_trajectory.json")).unwrap();

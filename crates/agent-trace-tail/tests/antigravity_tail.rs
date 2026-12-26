@@ -1,6 +1,7 @@
+mod common;
+
 use std::collections::HashMap;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
 
 use agent_trace_tail::{discover_streams, read_deltas, FileWatermarkState};
 use tempfile::TempDir;
@@ -49,15 +50,10 @@ fn antigravity_chunk_directory_stitches_cross_chunk_lines_appends_and_detects_re
         .cursor_token
         .as_deref()
         .is_some_and(|t| t.starts_with("v1:")));
-    for wm in batch1.updated_watermarks {
-        watermarks.insert(wm.file_key.clone(), wm);
-    }
+    common::apply_watermarks(&mut watermarks, &batch1);
 
     // Pass 2: finish the partial line in chunk 2 and append a new chunk 3.
-    {
-        let mut f = OpenOptions::new().append(true).open(&chunk2).unwrap();
-        writeln!(f, ",\"parts\":[{{\"text\":\"finished\"}}]}}").unwrap();
-    }
+    common::append_bytes(&chunk2, b",\"parts\":[{\"text\":\"finished\"}]}\n");
     let chunk3 = chunks_dir.join("0003.jsonl");
     fs::write(
         &chunk3,
@@ -77,15 +73,12 @@ fn antigravity_chunk_directory_stitches_cross_chunk_lines_appends_and_detects_re
         batch2.lines[1].line,
         r#"{"role":"model","parts":[{"text":"from-chunk-3"}]}"#
     );
-    for wm in batch2.updated_watermarks {
-        watermarks.insert(wm.file_key.clone(), wm);
-    }
+    common::apply_watermarks(&mut watermarks, &batch2);
 
     // Pass 3: unchanged directory hits fast-path skip.
     let streams3 = discover_streams(None, Some("antigravity"), Some(home.path())).unwrap();
     let batch3 = read_deltas(&streams3, &watermarks).unwrap();
-    assert!(batch3.lines.is_empty());
-    assert!(batch3.updated_watermarks.is_empty());
+    assert!(batch3.is_empty());
 
     // Pass 4: rewrite chunk 1 prefix (preserving length) -> bumps generation to 2 and re-reads all.
     fs::write(

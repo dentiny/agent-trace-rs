@@ -97,23 +97,23 @@ where
 pub fn parse_reader_with<N, R>(
     normalizer: &N,
     session_id: &str,
-    reader: R,
+    mut reader: R,
 ) -> Result<NormalizedSession>
 where
     N: TraceNormalizer + ?Sized,
     R: BufRead,
 {
     let mut builder = TrajectoryBuilder::new(normalizer.name(), session_id);
-    for line_res in reader.lines() {
-        let line = line_res?;
-        let trimmed = line.trim_end_matches('\r');
-        if trimmed.trim().is_empty() {
-            continue;
+    let mut line = String::new();
+    while reader.read_line(&mut line)? > 0 {
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        if !trimmed.trim().is_empty() {
+            match normalizer.parse_line(trimmed) {
+                Ok(parsed) => builder.push_parsed_line(parsed),
+                Err(_) => builder.record_malformed_line(),
+            }
         }
-        match normalizer.parse_line(trimmed) {
-            Ok(parsed) => builder.push_parsed_line(parsed),
-            Err(_) => builder.record_malformed_line(),
-        }
+        line.clear();
     }
     Ok(builder.finish())
 }
@@ -121,24 +121,17 @@ where
 /// Create a normalizer for `harness`, falling back to [`GenericJsonlNormalizer`] for
 /// custom or unrecognized (or feature-disabled) harness names.
 pub fn create_normalizer(harness: &str) -> Box<dyn TraceNormalizer> {
-    #[cfg(feature = "antigravity")]
-    if harness == ANTIGRAVITY_HARNESS {
-        return Box::new(AntigravityNormalizer);
+    match harness {
+        #[cfg(feature = "antigravity")]
+        ANTIGRAVITY_HARNESS => Box::new(AntigravityNormalizer),
+        #[cfg(feature = "claude-code")]
+        CLAUDE_CODE_HARNESS => Box::new(ClaudeCodeNormalizer),
+        #[cfg(feature = "codex")]
+        CODEX_HARNESS => Box::new(CodexNormalizer),
+        #[cfg(feature = "cursor")]
+        CURSOR_HARNESS => Box::new(CursorNormalizer),
+        _ => Box::new(GenericJsonlNormalizer::new(harness)),
     }
-    #[cfg(feature = "claude-code")]
-    if harness == CLAUDE_CODE_HARNESS {
-        return Box::new(ClaudeCodeNormalizer);
-    }
-    #[cfg(feature = "codex")]
-    if harness == CODEX_HARNESS {
-        return Box::new(CodexNormalizer);
-    }
-    #[cfg(feature = "cursor")]
-    if harness == CURSOR_HARNESS {
-        return Box::new(CursorNormalizer);
-    }
-
-    Box::new(GenericJsonlNormalizer::new(harness))
 }
 
 #[cfg(test)]
