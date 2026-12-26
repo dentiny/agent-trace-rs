@@ -9,7 +9,8 @@ repository.workspace = true
 
 [features]
 default = ["all-harnesses"]
-all-harnesses = ["claude-code", "codex", "cursor"]
+all-harnesses = ["antigravity", "claude-code", "codex", "cursor"]
+antigravity = []
 claude-code = []
 codex = ["dep:uuid"]
 cursor = []
@@ -26,6 +27,10 @@ tempfile.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "antigravity_tail"
+required-features = ["antigravity"]
 
 [[test]]
 name = "claude_code_tail"
