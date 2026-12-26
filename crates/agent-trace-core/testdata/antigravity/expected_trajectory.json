@@ -1,0 +1,69 @@
+{
+  "schema_version": "ATIF-v1.8",
+  "session_id": "ag_real",
+  "agent": {
+    "name": "antigravity",
+    "model_name": "gemini-3"
+  },
+  "steps": [
+    {
+      "step_id": 1,
+      "timestamp": "2026-12-25T12:00:00Z",
+      "source": "user",
+      "message": "Search for foo"
+    },
+    {
+      "step_id": 2,
+      "timestamp": "2026-12-25T12:00:01Z",
+      "source": "agent",
+      "model_name": "gemini-3",
+      "message": "answer",
+      "reasoning_content": "think",
+      "tool_calls": [
+        {
+          "tool_call_id": "fc_1",
+          "function_name": "grep",
+          "arguments": {
+            "q": "foo"
+          }
+        }
+      ],
+      "metrics": {
+        "prompt_tokens": 50,
+        "cached_tokens": 10,
+        "completion_tokens": 12
+      }
+    },
+    {
+      "step_id": 3,
+      "timestamp": "2026-12-25T12:00:02Z",
+      "source": "user",
+      "message": "",
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "fc_1",
+            "content": "src/lib.rs:1:foo"
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 4,
+      "timestamp": "2026-12-25T12:00:03Z",
+      "source": "agent",
+      "model_name": "gemini-3",
+      "message": "Found foo in src/lib.rs.",
+      "metrics": {
+        "prompt_tokens": 60,
+        "completion_tokens": 8
+      }
+    }
+  ],
+  "final_metrics": {
+    "total_prompt_tokens": 110,
+    "total_cached_tokens": 10,
+    "total_completion_tokens": 20,
+    "total_steps": 4
+  }
+}

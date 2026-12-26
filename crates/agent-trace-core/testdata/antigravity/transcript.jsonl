@@ -1,0 +1,4 @@
+{"timestamp":"2026-12-25T12:00:00Z","role":"user","parts":[{"text":"Search for foo"}]}
+{"timestamp":"2026-12-25T12:00:01Z","role":"model","model":"gemini-3","parts":[{"thought":true,"text":"think"},{"text":"answer"},{"functionCall":{"id":"fc_1","name":"grep","args":{"q":"foo"}}}],"usageMetadata":{"promptTokenCount":50,"cachedContentTokenCount":10,"candidatesTokenCount":12}}
+{"timestamp":"2026-12-25T12:00:02Z","role":"user","parts":[{"functionResponse":{"id":"fc_1","name":"grep","response":{"text":"src/lib.rs:1:foo"}}}]}
+{"timestamp":"2026-12-25T12:00:03Z","modelVersion":"gemini-3","content":{"role":"model","parts":[{"text":"Found foo in src/lib.rs."}]},"usageMetadata":{"promptTokenCount":60,"candidatesTokenCount":8}}
