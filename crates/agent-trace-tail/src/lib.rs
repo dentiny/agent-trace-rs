@@ -1,6 +1,7 @@
 //! Multi-harness coding-agent trace discovery and incremental watermark delta reader.
 
 pub mod error;
+pub(crate) mod framing;
 pub(crate) mod fs_utils;
 pub mod tailer;
 pub mod types;

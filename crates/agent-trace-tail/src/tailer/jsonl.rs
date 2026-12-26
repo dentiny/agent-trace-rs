@@ -4,9 +4,10 @@ use std::fs::{self, File};
 use std::path::Path;
 
 use crate::error::Result;
+use crate::framing::emit_complete_jsonl_lines;
 use crate::fs_utils::{
-    compute_sha256_hex, emit_complete_jsonl_lines, metadata_mtime_ns, read_file_range,
-    strip_jsonl_suffix, try_build_single_file_stream,
+    compute_sha256_hex, metadata_mtime_ns, read_file_range, strip_jsonl_suffix,
+    try_build_single_file_stream,
 };
 use crate::tailer::TraceTailer;
 use crate::types::{
