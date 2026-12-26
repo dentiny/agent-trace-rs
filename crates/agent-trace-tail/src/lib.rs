@@ -11,6 +11,8 @@ pub use error::{Result, TailError};
 pub use tailer::ClaudeCodeTailer;
 #[cfg(feature = "codex")]
 pub use tailer::CodexTailer;
+#[cfg(feature = "cursor")]
+pub use tailer::CursorTailer;
 pub use tailer::{
     builtin_tailers, create_tailer, discover_streams, read_deltas, GenericJsonlTailer, TraceTailer,
 };

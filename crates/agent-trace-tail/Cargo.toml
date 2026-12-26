@@ -9,9 +9,10 @@ repository.workspace = true
 
 [features]
 default = ["all-harnesses"]
-all-harnesses = ["claude-code", "codex"]
+all-harnesses = ["claude-code", "codex", "cursor"]
 claude-code = []
 codex = ["dep:uuid"]
+cursor = []
 
 [dependencies]
 serde.workspace = true
@@ -33,3 +34,7 @@ required-features = ["claude-code"]
 [[test]]
 name = "codex_tail"
 required-features = ["codex"]
+
+[[test]]
+name = "cursor_tail"
+required-features = ["cursor"]
