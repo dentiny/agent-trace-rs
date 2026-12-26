@@ -2,6 +2,8 @@
 
 #[cfg(feature = "claude-code")]
 pub mod claude_code;
+#[cfg(feature = "codex")]
+pub mod codex;
 pub mod generic;
 pub(crate) mod json_helpers;
 
@@ -9,6 +11,8 @@ use std::io::BufRead;
 
 #[cfg(feature = "claude-code")]
 pub use claude_code::{ClaudeCodeNormalizer, CLAUDE_CODE_HARNESS};
+#[cfg(feature = "codex")]
+pub use codex::{CodexNormalizer, CODEX_HARNESS};
 pub use generic::GenericJsonlNormalizer;
 
 use crate::error::Result;
@@ -112,6 +116,10 @@ pub fn create_normalizer(harness: &str) -> Box<dyn TraceNormalizer> {
     #[cfg(feature = "claude-code")]
     if harness == CLAUDE_CODE_HARNESS {
         return Box::new(ClaudeCodeNormalizer);
+    }
+    #[cfg(feature = "codex")]
+    if harness == CODEX_HARNESS {
+        return Box::new(CodexNormalizer);
     }
 
     Box::new(GenericJsonlNormalizer::new(harness))
