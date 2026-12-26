@@ -1,0 +1,69 @@
+{
+  "schema_version": "ATIF-v1.8",
+  "session_id": "sess-cursor-real",
+  "agent": {
+    "name": "cursor",
+    "model_name": "claude-opus-4"
+  },
+  "steps": [
+    {
+      "step_id": 1,
+      "timestamp": "2026-12-25T13:00:00Z",
+      "source": "user",
+      "message": "Explain src/lib.rs"
+    },
+    {
+      "step_id": 2,
+      "timestamp": "2026-12-25T13:00:01Z",
+      "source": "agent",
+      "model_name": "claude-opus-4",
+      "message": "Reading lib.rs",
+      "reasoning_content": "Inspecting crate root",
+      "tool_calls": [
+        {
+          "tool_call_id": "call_r1",
+          "function_name": "Read",
+          "arguments": {
+            "path": "src/lib.rs"
+          }
+        }
+      ],
+      "metrics": {
+        "prompt_tokens": 64,
+        "cached_tokens": 32,
+        "completion_tokens": 18
+      }
+    },
+    {
+      "step_id": 3,
+      "timestamp": "2026-12-25T13:00:02Z",
+      "source": "user",
+      "message": "",
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_r1",
+            "content": "pub mod atif;"
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 4,
+      "timestamp": "2026-12-25T13:00:03Z",
+      "source": "agent",
+      "model_name": "claude-opus-4",
+      "message": "It exports the atif module.",
+      "metrics": {
+        "prompt_tokens": 90,
+        "completion_tokens": 12
+      }
+    }
+  ],
+  "final_metrics": {
+    "total_prompt_tokens": 154,
+    "total_cached_tokens": 32,
+    "total_completion_tokens": 30,
+    "total_steps": 4
+  }
+}
