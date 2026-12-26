@@ -8,6 +8,10 @@ edition = "2021"
 rust-version = "1.82"
 license = "MIT"
 repository = "https://github.com/dentiny/agent-trace-rs"
+homepage = "https://github.com/dentiny/agent-trace-rs"
+readme = "README.md"
+keywords = ["atif", "agent", "trace", "jsonl", "llm"]
+categories = ["parser-implementations", "development-tools"]
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

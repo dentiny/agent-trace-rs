@@ -1,4 +1,22 @@
 //! Core ATIF-v1.8 data model and coding-agent trace normalization primitives.
+//!
+//! # Quick Start
+//!
+//! ```rust
+//! use agent_trace_core::{create_normalizer, normalizer::parse_lines_with, AtifSource};
+//!
+//! let normalizer = create_normalizer("generic");
+//! let lines = [
+//!     r#"{"role":"user","content":"Hello","timestamp":"2026-12-25T10:00:00Z"}"#,
+//!     r#"{"role":"assistant","content":"Hi there!","model":"demo-1"}"#,
+//! ];
+//!
+//! let session = parse_lines_with(normalizer.as_ref(), "sess-1", lines);
+//! session.trajectory.validate().unwrap();
+//! assert_eq!(session.trajectory.steps.len(), 2);
+//! assert_eq!(session.trajectory.steps[0].source, AtifSource::User);
+//! assert_eq!(session.trajectory.steps[1].source, AtifSource::Agent);
+//! ```
 
 pub mod atif;
 pub mod error;
