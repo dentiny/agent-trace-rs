@@ -22,3 +22,19 @@ thiserror.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "antigravity"
+required-features = ["antigravity"]
+
+[[test]]
+name = "claude_code"
+required-features = ["claude-code"]
+
+[[test]]
+name = "codex"
+required-features = ["codex"]
+
+[[test]]
+name = "cursor"
+required-features = ["cursor"]
