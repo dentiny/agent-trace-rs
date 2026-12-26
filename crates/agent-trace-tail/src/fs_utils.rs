@@ -1,7 +1,7 @@
 //! Filesystem metadata, range-reading, prefix-hash verification, and session-ID helpers.
 
 use std::fs::{self, File, Metadata};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -11,6 +11,20 @@ use crate::error::{Result, TailError};
 use crate::types::{DiscoveredTraceStream, TRACE_JSONL_SUFFIX, TRACE_PREFIX_HASH_BYTES};
 
 const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
+const OVERSIZED_LINE_SCAN_CHUNK: usize = 64 * 1024;
+
+/// Returns `true` when an I/O error indicates a file or directory vanished concurrently.
+pub(crate) fn is_vanished_err(err: &std::io::Error) -> bool {
+    err.kind() == ErrorKind::NotFound
+}
+
+/// Returns `true` when a directory walk error can be skipped gracefully without aborting discovery.
+pub(crate) fn is_skippable_walk_err(err: &std::io::Error) -> bool {
+    matches!(
+        err.kind(),
+        ErrorKind::NotFound | ErrorKind::PermissionDenied
+    )
+}
 
 /// Strip trailing `.jsonl` from a filename if present.
 pub(crate) fn strip_jsonl_suffix(filename: &str) -> &str {
@@ -86,29 +100,75 @@ pub(crate) fn read_file_range(
     Ok(buffer)
 }
 
-/// Read `[start_offset, file_size)` while reusing an already-read `prefix_buf` from offset 0.
+/// Read `[start_offset, target_end)` while reusing an already-read `prefix_buf` from offset 0.
+///
+/// When `max_bytes` is `Some(cap)` and the unread range exceeds `cap`, reads up to
+/// `start_offset + cap`. If that window contains no `\n` and more bytes exist before `file_size`,
+/// scans forward until the first `\n` (or `file_size`) so an oversized single JSONL line never
+/// stalls the stream.
+pub(crate) fn read_bounded_delta_reusing_prefix(
+    file: &mut File,
+    start_offset: u64,
+    file_size: u64,
+    prefix_buf: Vec<u8>,
+    max_bytes: Option<u64>,
+) -> Result<(Vec<u8>, bool)> {
+    let unread = file_size.saturating_sub(start_offset);
+    let (read_end, mut hit_cap) = match max_bytes {
+        Some(cap) if unread > cap => (start_offset.saturating_add(cap), true),
+        _ => (file_size, false),
+    };
+
+    let mut buf = read_delta_reusing_prefix(file, start_offset, read_end, prefix_buf)?;
+
+    if hit_cap && !buf.contains(&b'\n') {
+        let mut cursor = read_end;
+        file.seek(SeekFrom::Start(cursor))?;
+        let mut scratch = vec![0u8; OVERSIZED_LINE_SCAN_CHUNK];
+        while cursor < file_size {
+            let remaining = usize::try_from(file_size - cursor).unwrap_or(scratch.len());
+            let want = remaining.min(scratch.len());
+            let n = file.read(&mut scratch[..want])?;
+            if n == 0 {
+                break;
+            }
+            if let Some(nl_idx) = scratch[..n].iter().position(|&b| b == b'\n') {
+                buf.extend_from_slice(&scratch[..=nl_idx]);
+                cursor = cursor.saturating_add(u64::try_from(nl_idx + 1).unwrap_or(u64::MAX));
+                break;
+            }
+            buf.extend_from_slice(&scratch[..n]);
+            cursor = cursor.saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
+        }
+        hit_cap = cursor < file_size;
+    }
+
+    Ok((buf, hit_cap))
+}
+
+/// Read `[start_offset, end_offset)` while reusing an already-read `prefix_buf` from offset 0.
 ///
 /// When `start_offset == 0`, avoids seeking back to 0 and re-reading the first 4KB.
 pub(crate) fn read_delta_reusing_prefix(
     file: &mut File,
     start_offset: u64,
-    file_size: u64,
+    end_offset: u64,
     mut prefix_buf: Vec<u8>,
 ) -> Result<Vec<u8>> {
     if start_offset == 0 {
         let already_read = u64::try_from(prefix_buf.len()).unwrap_or(u64::MAX);
-        if file_size <= already_read {
-            let keep = usize::try_from(file_size).unwrap_or(prefix_buf.len());
+        if end_offset <= already_read {
+            let keep = usize::try_from(end_offset).unwrap_or(prefix_buf.len());
             prefix_buf.truncate(keep);
             return Ok(prefix_buf);
         }
-        let remaining = file_size - already_read;
+        let remaining = end_offset - already_read;
         let reserve = usize::try_from(remaining).unwrap_or(usize::MAX);
         prefix_buf.reserve(reserve);
         file.take(remaining).read_to_end(&mut prefix_buf)?;
         return Ok(prefix_buf);
     }
-    read_file_range(file, start_offset, file_size)
+    read_file_range(file, start_offset, end_offset)
 }
 
 /// Extract modification time in Unix epoch nanoseconds from filesystem metadata.

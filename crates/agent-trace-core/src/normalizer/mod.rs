@@ -125,7 +125,7 @@ pub fn create_normalizer(harness: &str) -> Box<dyn TraceNormalizer> {
         #[cfg(feature = "antigravity")]
         ANTIGRAVITY_HARNESS => Box::new(AntigravityNormalizer),
         #[cfg(feature = "claude-code")]
-        CLAUDE_CODE_HARNESS => Box::new(ClaudeCodeNormalizer),
+        CLAUDE_CODE_HARNESS | "claude_code" => Box::new(ClaudeCodeNormalizer),
         #[cfg(feature = "codex")]
         CODEX_HARNESS => Box::new(CodexNormalizer),
         #[cfg(feature = "cursor")]
@@ -177,11 +177,13 @@ mod tests {
     #[cfg(feature = "claude-code")]
     #[test]
     fn create_normalizer_dispatches_claude_code() {
-        let normalizer = create_normalizer("claude-code");
-        assert_eq!(normalizer.name(), CLAUDE_CODE_HARNESS);
-        let parsed = normalizer
-            .parse_line(r#"{"type":"progress","data":{}}"#)
-            .unwrap();
-        assert!(parsed.is_empty());
+        for alias in ["claude-code", "claude_code"] {
+            let normalizer = create_normalizer(alias);
+            assert_eq!(normalizer.name(), CLAUDE_CODE_HARNESS);
+            let parsed = normalizer
+                .parse_line(r#"{"type":"progress","data":{}}"#)
+                .unwrap();
+            assert!(parsed.is_empty());
+        }
     }
 }

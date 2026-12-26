@@ -3,7 +3,9 @@ mod common;
 use std::collections::HashMap;
 use std::fs;
 
-use agent_trace_tail::{discover_streams, read_deltas, FileWatermarkState};
+use agent_trace_tail::{
+    discover_streams, read_deltas, read_deltas_with_options, FileWatermarkState, ReadOptions,
+};
 use tempfile::TempDir;
 
 #[test]
@@ -116,4 +118,50 @@ fn antigravity_falls_back_to_single_file_jsonl_outside_chunk_directories() {
     let batch = read_deltas(&streams, &HashMap::new()).unwrap();
     assert_eq!(batch.lines.len(), 1);
     assert!(batch.lines[0].line.contains("solo"));
+}
+
+#[test]
+fn antigravity_chunk_directory_supports_bounded_reads_and_vanished_stream_skip() {
+    let home = TempDir::new().unwrap();
+    let chunks_dir = home
+        .path()
+        .join(".gemini/antigravity/brain/sess-ag-cap/chunks/transcript_full");
+    fs::create_dir_all(&chunks_dir).unwrap();
+
+    fs::write(chunks_dir.join("0001.jsonl"), "{\"seq\":1}\n{\"seq\":2}\n").unwrap();
+    fs::write(chunks_dir.join("0002.jsonl"), "{\"seq\":3}\n{\"seq\":4}\n").unwrap();
+
+    let streams = discover_streams(None, Some("antigravity"), Some(home.path())).unwrap();
+    assert_eq!(streams.len(), 1);
+
+    let mut watermarks: HashMap<String, FileWatermarkState> = HashMap::new();
+    let opts = ReadOptions {
+        max_bytes_per_stream: Some(12),
+        max_total_bytes: None,
+    };
+
+    let mut collected = Vec::new();
+    for _ in 0..8 {
+        let batch = read_deltas_with_options(&streams, &watermarks, &opts).unwrap();
+        if batch.is_empty() {
+            break;
+        }
+        collected.extend(batch.lines.iter().map(|l| l.line.clone()));
+        common::apply_watermarks(&mut watermarks, &batch);
+    }
+
+    assert_eq!(
+        collected,
+        vec![
+            r#"{"seq":1}"#,
+            r#"{"seq":2}"#,
+            r#"{"seq":3}"#,
+            r#"{"seq":4}"#,
+        ]
+    );
+
+    // Removing the chunk directory concurrently does not error on subsequent delta reads.
+    fs::remove_dir_all(&chunks_dir).unwrap();
+    let vanished_batch = read_deltas(&streams, &HashMap::new()).unwrap();
+    assert!(vanished_batch.is_empty());
 }

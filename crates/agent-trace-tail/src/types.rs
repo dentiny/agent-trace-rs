@@ -96,6 +96,23 @@ pub struct TraceDeltaLine {
     pub line: String,
 }
 
+/// Limits controlling how much unread data a single incremental delta pass may ingest.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadOptions {
+    /// Optional soft byte cap per stream per pass.
+    ///
+    /// When a stream has more unread bytes than this limit, only complete JSONL lines within the
+    /// window are emitted and remaining bytes are deferred to subsequent passes. If a single
+    /// complete line exceeds this limit, reading extends to that line's terminating `\n` so the
+    /// stream never stalls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_bytes_per_stream: Option<u64>,
+    /// Optional soft total byte budget across all streams in a single `read_deltas_with_options`
+    /// pass. Streams after the budget is exhausted are deferred to subsequent passes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_total_bytes: Option<u64>,
+}
+
 /// Batch of delta lines and updated watermarks produced by a single incremental read pass.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TraceDeltaBatch {

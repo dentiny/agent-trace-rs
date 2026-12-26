@@ -43,9 +43,10 @@ pub use tailer::CodexTailer;
 #[cfg(feature = "cursor")]
 pub use tailer::CursorTailer;
 pub use tailer::{
-    builtin_tailers, create_tailer, discover_streams, read_deltas, GenericJsonlTailer, TraceTailer,
+    builtin_tailers, create_tailer, discover_streams, read_deltas, read_deltas_with_options,
+    GenericJsonlTailer, TraceTailer,
 };
 pub use types::{
-    DiscoveredTraceStream, FileWatermarkState, TraceDeltaBatch, TraceDeltaLine, TRACE_JSONL_SUFFIX,
-    TRACE_PREFIX_HASH_BYTES,
+    DiscoveredTraceStream, FileWatermarkState, ReadOptions, TraceDeltaBatch, TraceDeltaLine,
+    TRACE_JSONL_SUFFIX, TRACE_PREFIX_HASH_BYTES,
 };

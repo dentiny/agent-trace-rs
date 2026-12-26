@@ -6,12 +6,13 @@ use std::path::Path;
 use crate::error::Result;
 use crate::framing::emit_complete_jsonl_lines;
 use crate::fs_utils::{
-    compute_sha256_hex, default_session_id, metadata_mtime_ns, prefix_matches_previous,
-    read_delta_reusing_prefix, read_file_range, try_build_single_file_stream,
+    compute_sha256_hex, default_session_id, is_skippable_walk_err, is_vanished_err,
+    metadata_mtime_ns, prefix_matches_previous, read_bounded_delta_reusing_prefix, read_file_range,
+    try_build_single_file_stream,
 };
 use crate::tailer::TraceTailer;
 use crate::types::{
-    DiscoveredTraceStream, FileWatermarkState, TraceDeltaBatch, TRACE_JSONL_SUFFIX,
+    DiscoveredTraceStream, FileWatermarkState, ReadOptions, TraceDeltaBatch, TRACE_JSONL_SUFFIX,
     TRACE_PREFIX_HASH_BYTES,
 };
 
@@ -63,12 +64,24 @@ fn walk_recursive<H: JsonlDiscoveryHooks>(
         return Ok(());
     }
 
-    let entries = fs::read_dir(dir)?;
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) if is_skippable_walk_err(&err) => return Ok(()),
+        Err(err) => return Err(err.into()),
+    };
     for entry_res in entries {
-        let entry = entry_res?;
+        let entry = match entry_res {
+            Ok(entry) => entry,
+            Err(err) if is_skippable_walk_err(&err) => continue,
+            Err(err) => return Err(err.into()),
+        };
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
-        let file_type = entry.file_type()?;
+        let file_type = match entry.file_type() {
+            Ok(ft) => ft,
+            Err(err) if is_skippable_walk_err(&err) => continue,
+            Err(err) => return Err(err.into()),
+        };
 
         rel_parts.push(name);
         if file_type.is_dir() {
@@ -98,12 +111,34 @@ pub(crate) fn read_single_file_delta(
     existing: Option<&FileWatermarkState>,
     batch: &mut TraceDeltaBatch,
 ) -> Result<()> {
+    read_single_file_delta_with_options(stream, existing, &ReadOptions::default(), batch)
+}
+
+/// Read newly-appended complete JSONL lines from a single-file stream with optional byte limits,
+/// skipping files that vanished concurrently (`ErrorKind::NotFound`).
+pub(crate) fn read_single_file_delta_with_options(
+    stream: &DiscoveredTraceStream,
+    existing: Option<&FileWatermarkState>,
+    options: &ReadOptions,
+    batch: &mut TraceDeltaBatch,
+) -> Result<()> {
+    if options.max_bytes_per_stream == Some(0) {
+        return Ok(());
+    }
     if existing.is_some_and(|wm| wm.is_fully_acked_unchanged(stream.size_bytes, stream.mtime_ns)) {
         return Ok(());
     }
 
-    let mut file = File::open(&stream.path)?;
-    let meta = file.metadata()?;
+    let mut file = match File::open(&stream.path) {
+        Ok(file) => file,
+        Err(err) if is_vanished_err(&err) => return Ok(()),
+        Err(err) => return Err(err.into()),
+    };
+    let meta = match file.metadata() {
+        Ok(meta) => meta,
+        Err(err) if is_vanished_err(&err) => return Ok(()),
+        Err(err) => return Err(err.into()),
+    };
     let file_size = meta.len();
     let mtime_ns = metadata_mtime_ns(&meta);
 
@@ -134,7 +169,13 @@ pub(crate) fn read_single_file_delta(
         }
     };
 
-    let delta_buf = read_delta_reusing_prefix(&mut file, start_offset, file_size, prefix_buf)?;
+    let (delta_buf, _hit_cap) = read_bounded_delta_reusing_prefix(
+        &mut file,
+        start_offset,
+        file_size,
+        prefix_buf,
+        options.max_bytes_per_stream,
+    )?;
     let mut unused_carry = Vec::new();
     let consumed = emit_complete_jsonl_lines(
         stream,
@@ -201,5 +242,15 @@ impl TraceTailer for GenericJsonlTailer {
         batch: &mut TraceDeltaBatch,
     ) -> Result<()> {
         read_single_file_delta(stream, existing, batch)
+    }
+
+    fn read_delta_with_options(
+        &self,
+        stream: &DiscoveredTraceStream,
+        existing: Option<&FileWatermarkState>,
+        options: &ReadOptions,
+        batch: &mut TraceDeltaBatch,
+    ) -> Result<()> {
+        read_single_file_delta_with_options(stream, existing, options, batch)
     }
 }

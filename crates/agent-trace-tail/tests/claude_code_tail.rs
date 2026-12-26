@@ -69,4 +69,7 @@ fn claude_code_explicit_root_dir_discovers_directly() {
     assert_eq!(streams.len(), 1);
     assert_eq!(streams[0].harness, "claude-code");
     assert_eq!(streams[0].session_id, "explicit-sess");
+
+    let alias_streams = discover_streams(Some(dir.path()), Some("claude_code"), None).unwrap();
+    assert_eq!(alias_streams, streams);
 }
