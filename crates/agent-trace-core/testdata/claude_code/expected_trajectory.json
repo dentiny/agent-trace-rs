@@ -1,0 +1,73 @@
+{
+  "schema_version": "ATIF-v1.8",
+  "session_id": "claude_real",
+  "agent": {
+    "name": "claude-code",
+    "model_name": "claude-sonnet-4"
+  },
+  "steps": [
+    {
+      "step_id": 1,
+      "timestamp": "2026-12-25T11:00:00Z",
+      "source": "user",
+      "message": "Check a.cpp for parser bugs"
+    },
+    {
+      "step_id": 2,
+      "timestamp": "2026-12-25T11:00:01Z",
+      "source": "agent",
+      "model_name": "claude-sonnet-4",
+      "message": "running",
+      "reasoning_content": "plan",
+      "tool_calls": [
+        {
+          "tool_call_id": "tu_1",
+          "function_name": "Read",
+          "arguments": {
+            "path": "a.cpp"
+          }
+        }
+      ],
+      "metrics": {
+        "prompt_tokens": 100,
+        "cached_tokens": 40,
+        "completion_tokens": 25,
+        "cost_usd": 0.015
+      }
+    },
+    {
+      "step_id": 3,
+      "timestamp": "2026-12-25T11:00:02Z",
+      "source": "user",
+      "message": "",
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "tu_1",
+            "content": "int main() { return 0; }"
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 4,
+      "timestamp": "2026-12-25T11:00:03Z",
+      "source": "agent",
+      "model_name": "claude-sonnet-4",
+      "message": "Looks clean.",
+      "metrics": {
+        "prompt_tokens": 120,
+        "cached_tokens": 80,
+        "completion_tokens": 10,
+        "cost_usd": 0.005
+      }
+    }
+  ],
+  "final_metrics": {
+    "total_prompt_tokens": 220,
+    "total_cached_tokens": 120,
+    "total_completion_tokens": 35,
+    "total_cost_usd": 0.02,
+    "total_steps": 4
+  }
+}

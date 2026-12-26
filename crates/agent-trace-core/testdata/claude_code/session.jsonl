@@ -1,0 +1,7 @@
+{"type":"progress","timestamp":"2026-12-25T11:00:00Z","data":{"status":"starting"}}
+{"type":"file-history-snapshot","messageId":"m1","snapshot":{"trackedFileBackups":{}}}
+{"type":"summary","timestamp":"2026-12-25T11:00:00Z","sessionId":"sess-cc-1","summary":"Refactor parser"}
+{"type":"user","timestamp":"2026-12-25T11:00:00Z","sessionId":"sess-cc-1","cwd":"/repo","gitBranch":"feat/core","message":{"role":"user","content":"Check a.cpp for parser bugs"}}
+{"type":"assistant","timestamp":"2026-12-25T11:00:01Z","sessionId":"sess-cc-1","cwd":"/repo","gitBranch":"feat/core","costUSD":0.015,"message":{"role":"assistant","model":"claude-sonnet-4","content":[{"type":"thinking","thinking":"plan"},{"type":"text","text":"running"},{"type":"tool_use","id":"tu_1","name":"Read","input":{"path":"a.cpp"}}],"usage":{"input_tokens":100,"cache_read_input_tokens":40,"output_tokens":25}}}
+{"type":"user","timestamp":"2026-12-25T11:00:02Z","sessionId":"sess-cc-1","cwd":"/repo","gitBranch":"feat/core","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu_1","content":"int main() { return 0; }"}]}}
+{"type":"assistant","timestamp":"2026-12-25T11:00:03Z","sessionId":"sess-cc-1","cwd":"/repo","gitBranch":"feat/core","costUSD":0.005,"message":{"role":"assistant","model":"claude-sonnet-4","content":[{"type":"text","text":"Looks clean."}],"usage":{"input_tokens":120,"cache_read_input_tokens":80,"output_tokens":10}}}

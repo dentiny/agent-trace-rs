@@ -1,10 +1,14 @@
 //! Pluggable multi-harness JSONL-to-ATIF-v1.8 normalizers.
 
+#[cfg(feature = "claude-code")]
+pub mod claude_code;
 pub mod generic;
 pub(crate) mod json_helpers;
 
 use std::io::BufRead;
 
+#[cfg(feature = "claude-code")]
+pub use claude_code::{ClaudeCodeNormalizer, CLAUDE_CODE_HARNESS};
 pub use generic::GenericJsonlNormalizer;
 
 use crate::error::Result;
@@ -103,8 +107,13 @@ where
 }
 
 /// Create a normalizer for `harness`, falling back to [`GenericJsonlNormalizer`] for
-/// custom or unrecognized harness names.
+/// custom or unrecognized (or feature-disabled) harness names.
 pub fn create_normalizer(harness: &str) -> Box<dyn TraceNormalizer> {
+    #[cfg(feature = "claude-code")]
+    if harness == CLAUDE_CODE_HARNESS {
+        return Box::new(ClaudeCodeNormalizer);
+    }
+
     Box::new(GenericJsonlNormalizer::new(harness))
 }
 
@@ -146,5 +155,16 @@ mod tests {
                 .total_prompt_tokens,
             Some(10)
         );
+    }
+
+    #[cfg(feature = "claude-code")]
+    #[test]
+    fn create_normalizer_dispatches_claude_code() {
+        let normalizer = create_normalizer("claude-code");
+        assert_eq!(normalizer.name(), CLAUDE_CODE_HARNESS);
+        let parsed = normalizer
+            .parse_line(r#"{"type":"progress","data":{}}"#)
+            .unwrap();
+        assert!(parsed.is_empty());
     }
 }
