@@ -14,6 +14,8 @@ pub use error::{Result, TraceError};
 pub use normalizer::{create_normalizer, GenericJsonlNormalizer, TraceNormalizer};
 #[cfg(feature = "claude-code")]
 pub use normalizer::{ClaudeCodeNormalizer, CLAUDE_CODE_HARNESS};
+#[cfg(feature = "codex")]
+pub use normalizer::{CodexNormalizer, CODEX_HARNESS};
 pub use session::{
     NormalizedSession, NormalizedStep, ParsedLine, SessionMetadata, TrajectoryBuilder,
 };

@@ -1,0 +1,69 @@
+{
+  "schema_version": "ATIF-v1.8",
+  "session_id": "codex_real",
+  "agent": {
+    "name": "codex",
+    "model_name": "gpt-5"
+  },
+  "steps": [
+    {
+      "step_id": 1,
+      "timestamp": "2026-12-25T10:00:01Z",
+      "source": "user",
+      "message": "fix bug"
+    },
+    {
+      "step_id": 2,
+      "timestamp": "2026-12-25T10:00:02Z",
+      "source": "agent",
+      "message": "",
+      "reasoning_content": "checking tests"
+    },
+    {
+      "step_id": 3,
+      "timestamp": "2026-12-25T10:00:03Z",
+      "source": "agent",
+      "message": "",
+      "tool_calls": [
+        {
+          "tool_call_id": "call_1",
+          "function_name": "shell",
+          "arguments": {
+            "cmd": "ls"
+          }
+        }
+      ]
+    },
+    {
+      "step_id": 4,
+      "timestamp": "2026-12-25T10:00:04Z",
+      "source": "agent",
+      "message": "",
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_1",
+            "content": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 5,
+      "timestamp": "2026-12-25T10:00:05Z",
+      "source": "agent",
+      "message": "",
+      "metrics": {
+        "prompt_tokens": 80,
+        "cached_tokens": 20,
+        "completion_tokens": 15
+      }
+    }
+  ],
+  "final_metrics": {
+    "total_prompt_tokens": 80,
+    "total_cached_tokens": 20,
+    "total_completion_tokens": 15,
+    "total_steps": 5
+  }
+}
