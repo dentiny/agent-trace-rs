@@ -6,13 +6,10 @@ use std::path::{Component, Path, PathBuf};
 use crate::error::Result;
 use crate::framing::emit_complete_jsonl_lines;
 use crate::fs_utils::{
-    compute_sha256_hex, is_skippable_walk_err, is_vanished_err, metadata_mtime_ns,
-    prefix_matches_previous, read_bounded_delta_reusing_prefix, read_file_range,
+    compute_sha256_hex, is_skippable_fs_err, metadata_mtime_ns, open_if_exists,
+    prefix_matches_previous, read_bounded_delta_reusing_prefix, read_dir_entries, read_file_range,
 };
-use crate::tailer::jsonl::{
-    read_single_file_delta, read_single_file_delta_with_options, walk_jsonl_dir,
-    JsonlDiscoveryHooks,
-};
+use crate::tailer::jsonl::{read_single_file_delta, walk_jsonl_dir, JsonlDiscoveryHooks};
 use crate::tailer::TraceTailer;
 use crate::types::{
     DiscoveredTraceStream, FileWatermarkState, ReadOptions, TraceDeltaBatch, TRACE_JSONL_SUFFIX,
@@ -87,24 +84,9 @@ fn extract_chunk_session_id(canonical_dir: &Path) -> String {
 }
 
 fn list_sorted_chunk_names(dir: &Path) -> Result<Vec<String>> {
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(err) if is_vanished_err(&err) => return Ok(Vec::new()),
-        Err(err) => return Err(err.into()),
-    };
     let mut chunks = Vec::new();
-    for entry_res in entries {
-        let entry = match entry_res {
-            Ok(entry) => entry,
-            Err(err) if is_skippable_walk_err(&err) => continue,
-            Err(err) => return Err(err.into()),
-        };
-        let is_file = match entry.file_type() {
-            Ok(ft) => ft.is_file(),
-            Err(err) if is_skippable_walk_err(&err) => continue,
-            Err(err) => return Err(err.into()),
-        };
-        if !is_file {
+    for (entry, file_type) in read_dir_entries(dir)? {
+        if !file_type.is_file() {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -139,26 +121,11 @@ impl JsonlDiscoveryHooks for AntigravityTailer {
             return Ok(false);
         }
 
-        let entries = match fs::read_dir(dir) {
-            Ok(entries) => entries,
-            Err(err) if is_skippable_walk_err(&err) => return Ok(true),
-            Err(err) => return Err(err.into()),
-        };
         let mut total_size = 0u64;
         let mut max_mtime_ns = 0i64;
         let mut found_any = false;
-        for entry_res in entries {
-            let entry = match entry_res {
-                Ok(entry) => entry,
-                Err(err) if is_skippable_walk_err(&err) => continue,
-                Err(err) => return Err(err.into()),
-            };
-            let is_file = match entry.file_type() {
-                Ok(ft) => ft.is_file(),
-                Err(err) if is_skippable_walk_err(&err) => continue,
-                Err(err) => return Err(err.into()),
-            };
-            if !is_file {
+        for (entry, file_type) in read_dir_entries(dir)? {
+            if !file_type.is_file() {
                 continue;
             }
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -177,7 +144,7 @@ impl JsonlDiscoveryHooks for AntigravityTailer {
 
         let canonical_dir = match fs::canonicalize(dir) {
             Ok(path) => path,
-            Err(err) if is_skippable_walk_err(&err) => return Ok(true),
+            Err(err) if is_skippable_fs_err(&err) => return Ok(true),
             Err(err) => return Err(err.into()),
         };
         let file_key = canonical_dir.to_string_lossy().into_owned();
@@ -218,10 +185,7 @@ impl TraceTailer for AntigravityTailer {
         existing: Option<&FileWatermarkState>,
         batch: &mut TraceDeltaBatch,
     ) -> Result<()> {
-        if !stream.path.is_dir() {
-            return read_single_file_delta(stream, existing, batch);
-        }
-        read_chunk_directory_delta(stream, existing, &ReadOptions::default(), batch)
+        self.read_delta_with_options(stream, existing, &ReadOptions::default(), batch)
     }
 
     fn read_delta_with_options(
@@ -232,9 +196,9 @@ impl TraceTailer for AntigravityTailer {
         batch: &mut TraceDeltaBatch,
     ) -> Result<()> {
         if !stream.path.is_dir() {
-            return read_single_file_delta_with_options(stream, existing, options, batch);
+            return read_single_file_delta(stream, existing, options.max_bytes_per_stream, batch);
         }
-        read_chunk_directory_delta(stream, existing, options, batch)
+        read_chunk_directory_delta(stream, existing, options.max_bytes_per_stream, batch)
     }
 }
 
@@ -249,6 +213,39 @@ struct ChunkDirectorySnapshot {
 }
 
 impl ChunkDirectorySnapshot {
+    fn open(dir: &Path, chunks: &[String]) -> Result<Option<Self>> {
+        let Some((mut first_file, first_meta)) = open_if_exists(&dir.join(&chunks[0]))? else {
+            return Ok(None);
+        };
+        let first_size = first_meta.len();
+        let first_prefix_end =
+            first_size.min(u64::try_from(TRACE_PREFIX_HASH_BYTES).unwrap_or(u64::MAX));
+        let first_prefix_buf = read_file_range(&mut first_file, 0, first_prefix_end)?;
+        let current_prefix_hash = compute_sha256_hex(&first_prefix_buf);
+
+        let mut total_size = first_size;
+        let mut max_mtime_ns = metadata_mtime_ns(&first_meta);
+        let mut chunk_sizes = vec![0u64; chunks.len()];
+        chunk_sizes[0] = first_size;
+        for (idx, name) in chunks.iter().enumerate().skip(1) {
+            if let Ok(meta) = fs::metadata(dir.join(name)) {
+                chunk_sizes[idx] = meta.len();
+                total_size = total_size.saturating_add(meta.len());
+                max_mtime_ns = max_mtime_ns.max(metadata_mtime_ns(&meta));
+            }
+        }
+
+        Ok(Some(Self {
+            first_file,
+            first_size,
+            first_prefix_buf: Some(first_prefix_buf),
+            current_prefix_hash,
+            chunk_sizes,
+            total_size,
+            max_mtime_ns,
+        }))
+    }
+
     fn read_chunk_window(
         &mut self,
         dir: &Path,
@@ -269,10 +266,8 @@ impl ChunkDirectorySnapshot {
             )
             .map(Some);
         }
-        let mut opened_chunk = match File::open(dir.join(name)) {
-            Ok(file) => file,
-            Err(err) if is_vanished_err(&err) => return Ok(None),
-            Err(err) => return Err(err.into()),
+        let Some((mut opened_chunk, _)) = open_if_exists(&dir.join(name))? else {
+            return Ok(None);
         };
         read_bounded_delta_reusing_prefix(
             &mut opened_chunk,
@@ -294,67 +289,21 @@ fn is_chunk_dir_unchanged(
     let (Some(wm), Some(cursor)) = (existing, prev_cursor) else {
         return false;
     };
-    if stream.size_bytes != wm.last_size
-        || stream.mtime_ns != wm.last_mtime_ns
-        || cursor.last_chunk_name != last_chunk_name
-        || !cursor.carry_over.is_empty()
-    {
-        return false;
-    }
-    fs::metadata(stream.path.join(last_chunk_name))
-        .is_ok_and(|last_meta| wm.acked_offset == last_meta.len())
-}
-
-fn inspect_chunk_directory(
-    dir: &Path,
-    chunks: &[String],
-) -> Result<Option<ChunkDirectorySnapshot>> {
-    let mut first_file = match File::open(dir.join(&chunks[0])) {
-        Ok(file) => file,
-        Err(err) if is_vanished_err(&err) => return Ok(None),
-        Err(err) => return Err(err.into()),
-    };
-    let first_meta = match first_file.metadata() {
-        Ok(meta) => meta,
-        Err(err) if is_vanished_err(&err) => return Ok(None),
-        Err(err) => return Err(err.into()),
-    };
-    let first_size = first_meta.len();
-    let first_prefix_end =
-        first_size.min(u64::try_from(TRACE_PREFIX_HASH_BYTES).unwrap_or(u64::MAX));
-    let first_prefix_buf = read_file_range(&mut first_file, 0, first_prefix_end)?;
-    let current_prefix_hash = compute_sha256_hex(&first_prefix_buf);
-
-    let mut total_size = first_size;
-    let mut max_mtime_ns = metadata_mtime_ns(&first_meta);
-    let mut chunk_sizes = vec![0u64; chunks.len()];
-    chunk_sizes[0] = first_size;
-    for (idx, name) in chunks.iter().enumerate().skip(1) {
-        if let Ok(meta) = fs::metadata(dir.join(name)) {
-            chunk_sizes[idx] = meta.len();
-            total_size = total_size.saturating_add(meta.len());
-            max_mtime_ns = max_mtime_ns.max(metadata_mtime_ns(&meta));
-        }
-    }
-
-    Ok(Some(ChunkDirectorySnapshot {
-        first_file,
-        first_size,
-        first_prefix_buf: Some(first_prefix_buf),
-        current_prefix_hash,
-        chunk_sizes,
-        total_size,
-        max_mtime_ns,
-    }))
+    stream.size_bytes == wm.last_size
+        && stream.mtime_ns == wm.last_mtime_ns
+        && cursor.last_chunk_name == last_chunk_name
+        && cursor.carry_over.is_empty()
+        && fs::metadata(stream.path.join(last_chunk_name))
+            .is_ok_and(|last_meta| wm.acked_offset == last_meta.len())
 }
 
 fn read_chunk_directory_delta(
     stream: &DiscoveredTraceStream,
     existing: Option<&FileWatermarkState>,
-    options: &ReadOptions,
+    max_bytes: Option<u64>,
     batch: &mut TraceDeltaBatch,
 ) -> Result<()> {
-    if options.max_bytes_per_stream == Some(0) {
+    if max_bytes == Some(0) {
         return Ok(());
     }
     let chunks = list_sorted_chunk_names(&stream.path)?;
@@ -369,7 +318,7 @@ fn read_chunk_directory_delta(
         return Ok(());
     }
 
-    let Some(mut snap) = inspect_chunk_directory(&stream.path, &chunks)? else {
+    let Some(mut snap) = ChunkDirectorySnapshot::open(&stream.path, &chunks)? else {
         return Ok(());
     };
 
@@ -389,9 +338,7 @@ fn read_chunk_directory_delta(
     let mut bytes_emitted: u64 = 0;
 
     for (idx, name) in chunks.iter().enumerate().skip(start_chunk_idx) {
-        let remaining_cap = options
-            .max_bytes_per_stream
-            .map(|cap| cap.saturating_sub(bytes_emitted));
+        let remaining_cap = max_bytes.map(|cap| cap.saturating_sub(bytes_emitted));
         if remaining_cap == Some(0) {
             break;
         }
