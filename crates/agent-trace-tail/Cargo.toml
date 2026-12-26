@@ -9,14 +9,15 @@ repository.workspace = true
 
 [features]
 default = ["all-harnesses"]
-all-harnesses = ["claude-code"]
+all-harnesses = ["claude-code", "codex"]
 claude-code = []
+codex = ["dep:uuid"]
 
 [dependencies]
 serde.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
-uuid.workspace = true
+uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true
@@ -28,3 +29,7 @@ workspace = true
 [[test]]
 name = "claude_code_tail"
 required-features = ["claude-code"]
+
+[[test]]
+name = "codex_tail"
+required-features = ["codex"]
