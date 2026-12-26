@@ -1,5 +1,7 @@
 //! Pluggable multi-harness trace stream discovery and incremental delta readers.
 
+#[cfg(feature = "antigravity")]
+pub mod antigravity;
 #[cfg(feature = "claude-code")]
 pub mod claude_code;
 #[cfg(feature = "codex")]
@@ -12,6 +14,8 @@ use std::collections::HashMap;
 use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "antigravity")]
+pub use antigravity::AntigravityTailer;
 #[cfg(feature = "claude-code")]
 pub use claude_code::ClaudeCodeTailer;
 #[cfg(feature = "codex")]
@@ -64,6 +68,8 @@ pub trait TraceTailer: Send + Sync {
 /// Return all compiled-in built-in harness tailers.
 pub fn builtin_tailers() -> Vec<Box<dyn TraceTailer>> {
     vec![
+        #[cfg(feature = "antigravity")]
+        Box::new(AntigravityTailer),
         #[cfg(feature = "claude-code")]
         Box::new(ClaudeCodeTailer),
         #[cfg(feature = "codex")]
@@ -77,6 +83,8 @@ pub fn builtin_tailers() -> Vec<Box<dyn TraceTailer>> {
 /// feature-disabled harnesses.
 pub fn create_tailer(harness: &str) -> Box<dyn TraceTailer> {
     match harness {
+        #[cfg(feature = "antigravity")]
+        "antigravity" => Box::new(AntigravityTailer),
         #[cfg(feature = "claude-code")]
         "claude-code" => Box::new(ClaudeCodeTailer),
         #[cfg(feature = "codex")]

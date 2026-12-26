@@ -7,6 +7,8 @@ pub mod tailer;
 pub mod types;
 
 pub use error::{Result, TailError};
+#[cfg(feature = "antigravity")]
+pub use tailer::AntigravityTailer;
 #[cfg(feature = "claude-code")]
 pub use tailer::ClaudeCodeTailer;
 #[cfg(feature = "codex")]
