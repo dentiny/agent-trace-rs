@@ -17,6 +17,39 @@ pub use trajectory::{AtifAgent, AtifFinalMetrics, AtifTrajectory};
 /// Target ATIF schema version emitted by serializers in this crate.
 pub const ATIF_SCHEMA_VERSION: &str = "ATIF-v1.8";
 
+/// Canonical speaker role parsed from raw harness role strings.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Role {
+    /// System or developer instruction role (`"system"`, `"developer"`).
+    System,
+    /// Human / end-user role (`"user"`, `"human"`).
+    User,
+    /// Agent / assistant / model role (`"assistant"`, `"model"`, `"agent"`).
+    Agent,
+    /// Unrecognized or empty role string.
+    #[default]
+    Unknown,
+}
+
+const ROLE_ALIASES: &[(&str, Role)] = &[
+    ("user", Role::User),
+    ("assistant", Role::Agent),
+    ("model", Role::Agent),
+    ("agent", Role::Agent),
+    ("system", Role::System),
+    ("human", Role::User),
+    ("developer", Role::System),
+];
+
+/// Parse a raw harness role string (case-insensitively) into a [`Role`].
+pub fn get_role(raw: &str) -> Role {
+    let trimmed = raw.trim();
+    ROLE_ALIASES
+        .iter()
+        .find_map(|&(alias, role)| trimmed.eq_ignore_ascii_case(alias).then_some(role))
+        .unwrap_or(Role::Unknown)
+}
+
 /// ATIF-v1.8 step speaker / origin.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -30,19 +63,20 @@ pub enum AtifSource {
     Agent,
 }
 
+impl From<Role> for AtifSource {
+    fn from(role: Role) -> Self {
+        match role {
+            Role::System => Self::System,
+            Role::User => Self::User,
+            Role::Agent | Role::Unknown => Self::Agent,
+        }
+    }
+}
+
 impl AtifSource {
     /// Map raw harness role/speaker strings into an ATIF-v1.8 source.
     pub fn normalize(raw_role: &str) -> Self {
-        let trimmed = raw_role.trim();
-        if trimmed.eq_ignore_ascii_case("user") || trimmed.eq_ignore_ascii_case("human") {
-            Self::User
-        } else if trimmed.eq_ignore_ascii_case("system")
-            || trimmed.eq_ignore_ascii_case("developer")
-        {
-            Self::System
-        } else {
-            Self::Agent
-        }
+        get_role(raw_role).into()
     }
 
     /// Return the canonical lowercase ATIF-v1.8 string representation.
@@ -271,6 +305,16 @@ mod tests {
 
     #[test]
     fn source_normalization_and_strict_parsing() {
+        assert_eq!(get_role("user"), Role::User);
+        assert_eq!(get_role(" Human "), Role::User);
+        assert_eq!(get_role("SYSTEM"), Role::System);
+        assert_eq!(get_role("developer"), Role::System);
+        assert_eq!(get_role("assistant"), Role::Agent);
+        assert_eq!(get_role("model"), Role::Agent);
+        assert_eq!(get_role("agent"), Role::Agent);
+        assert_eq!(get_role(""), Role::Unknown);
+        assert_eq!(get_role("tool"), Role::Unknown);
+
         assert_eq!(AtifSource::normalize("user"), AtifSource::User);
         assert_eq!(AtifSource::normalize("Human"), AtifSource::User);
         assert_eq!(AtifSource::normalize("SYSTEM"), AtifSource::System);
