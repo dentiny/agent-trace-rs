@@ -9,6 +9,8 @@ pub mod types;
 pub use error::{Result, TailError};
 #[cfg(feature = "claude-code")]
 pub use tailer::ClaudeCodeTailer;
+#[cfg(feature = "codex")]
+pub use tailer::CodexTailer;
 pub use tailer::{
     builtin_tailers, create_tailer, discover_streams, read_deltas, GenericJsonlTailer, TraceTailer,
 };

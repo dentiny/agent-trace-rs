@@ -2,6 +2,8 @@
 
 #[cfg(feature = "claude-code")]
 pub mod claude_code;
+#[cfg(feature = "codex")]
+pub mod codex;
 pub mod jsonl;
 
 use std::collections::HashMap;
@@ -10,6 +12,8 @@ use std::path::{Path, PathBuf};
 
 #[cfg(feature = "claude-code")]
 pub use claude_code::ClaudeCodeTailer;
+#[cfg(feature = "codex")]
+pub use codex::CodexTailer;
 pub use jsonl::GenericJsonlTailer;
 
 use crate::error::{Result, TailError};
@@ -58,6 +62,8 @@ pub fn builtin_tailers() -> Vec<Box<dyn TraceTailer>> {
     vec![
         #[cfg(feature = "claude-code")]
         Box::new(ClaudeCodeTailer),
+        #[cfg(feature = "codex")]
+        Box::new(CodexTailer),
     ]
 }
 
@@ -67,6 +73,8 @@ pub fn create_tailer(harness: &str) -> Box<dyn TraceTailer> {
     match harness {
         #[cfg(feature = "claude-code")]
         "claude-code" => Box::new(ClaudeCodeTailer),
+        #[cfg(feature = "codex")]
+        "codex" => Box::new(CodexTailer),
         _ => Box::new(GenericJsonlTailer::new(harness)),
     }
 }
