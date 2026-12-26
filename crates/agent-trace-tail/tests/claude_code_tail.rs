@@ -73,3 +73,27 @@ fn claude_code_explicit_root_dir_discovers_directly() {
     let alias_streams = discover_streams(Some(dir.path()), Some("claude_code"), None).unwrap();
     assert_eq!(alias_streams, streams);
 }
+
+#[test]
+fn claude_code_single_file_root_supports_main_and_subagent_files() {
+    let dir = TempDir::new().unwrap();
+    let subagents_dir = dir.path().join("sess-parent/subagents");
+    fs::create_dir_all(&subagents_dir).unwrap();
+
+    let main_file = dir.path().join("sess-parent.jsonl");
+    let sibling_file = dir.path().join("sess-other.jsonl");
+    let sub_file = subagents_dir.join("agent-1.jsonl");
+    fs::write(&main_file, "{\"type\":\"user\"}\n").unwrap();
+    fs::write(&sibling_file, "{\"type\":\"user\"}\n").unwrap();
+    fs::write(&sub_file, "{\"type\":\"assistant\"}\n").unwrap();
+
+    let main_streams = discover_streams(Some(&main_file), Some("claude-code"), None).unwrap();
+    assert_eq!(main_streams.len(), 1);
+    assert_eq!(main_streams[0].harness, "claude-code");
+    assert_eq!(main_streams[0].session_id, "sess-parent");
+
+    let sub_streams = discover_streams(Some(&sub_file), Some("claude-code"), None).unwrap();
+    assert_eq!(sub_streams.len(), 1);
+    assert_eq!(sub_streams[0].harness, "claude-code");
+    assert_eq!(sub_streams[0].session_id, "sess-parent");
+}

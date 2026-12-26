@@ -211,6 +211,16 @@ pub(crate) fn resolve_existing_dir(dir: &Path) -> Result<PathBuf> {
     Ok(canonical)
 }
 
+/// Canonicalize `path` and verify it exists as either a directory or a regular file.
+pub(crate) fn resolve_existing_path(path: &Path) -> Result<PathBuf> {
+    let canonical =
+        fs::canonicalize(path).map_err(|_| TailError::RootNotFound(path.to_path_buf()))?;
+    if !canonical.is_dir() && !canonical.is_file() {
+        return Err(TailError::RootNotFound(canonical));
+    }
+    Ok(canonical)
+}
+
 /// Build a [`DiscoveredTraceStream`] for a single JSONL file, returning `None` if it vanished.
 pub(crate) fn try_build_single_file_stream(
     harness: &str,

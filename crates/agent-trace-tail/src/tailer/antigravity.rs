@@ -9,7 +9,9 @@ use crate::fs_utils::{
     compute_sha256_hex, is_skippable_fs_err, metadata_mtime_ns, open_if_exists,
     prefix_matches_previous, read_bounded_delta_reusing_prefix, read_dir_entries, read_file_range,
 };
-use crate::tailer::jsonl::{read_single_file_delta, walk_jsonl_dir, JsonlDiscoveryHooks};
+use crate::tailer::jsonl::{
+    discover_single_jsonl_file, read_single_file_delta, walk_jsonl_dir, JsonlDiscoveryHooks,
+};
 use crate::tailer::TraceTailer;
 use crate::types::{
     DiscoveredTraceStream, FileWatermarkState, ReadOptions, TraceDeltaBatch, TRACE_JSONL_SUFFIX,
@@ -177,6 +179,10 @@ impl TraceTailer for AntigravityTailer {
         out: &mut Vec<DiscoveredTraceStream>,
     ) -> Result<()> {
         walk_jsonl_dir(self, root_dir, default_layout, out)
+    }
+
+    fn discover_file(&self, file_path: &Path, out: &mut Vec<DiscoveredTraceStream>) -> Result<()> {
+        discover_single_jsonl_file(self, file_path, out)
     }
 
     fn read_delta(

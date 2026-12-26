@@ -68,3 +68,44 @@ fn codex_explicit_root_dir_discovers_directly() {
     assert_eq!(streams[0].harness, "codex");
     assert_eq!(streams[0].session_id, uuid);
 }
+
+#[test]
+fn codex_single_file_root_discovers_only_target_session_and_resumes() {
+    let dir = TempDir::new().unwrap();
+    let target_uuid = "01a295a5-113b-7663-8592-11d9a028de20";
+    let target_file = dir
+        .path()
+        .join(format!("rollout-2026-12-20T14-49-12-{target_uuid}.jsonl"));
+    let sibling_file = dir
+        .path()
+        .join("rollout-2026-12-20T13-15-48-01a2954f-8e1b-7b00-a42e-111caac795ed.jsonl");
+
+    fs::write(&target_file, "{\"type\":\"session_meta\",\"payload\":{}}\n").unwrap();
+    fs::write(
+        &sibling_file,
+        "{\"type\":\"session_meta\",\"payload\":{\"ignored\":true}}\n",
+    )
+    .unwrap();
+
+    let streams = discover_streams(Some(&target_file), Some("codex"), None).unwrap();
+    assert_eq!(streams.len(), 1);
+    assert_eq!(streams[0].harness, "codex");
+    assert_eq!(streams[0].session_id, target_uuid);
+
+    let mut watermarks: HashMap<String, FileWatermarkState> = HashMap::new();
+    let batch1 = read_deltas(&streams, &watermarks).unwrap();
+    assert_eq!(batch1.lines.len(), 1);
+    assert_eq!(batch1.lines[0].session_id, target_uuid);
+    common::apply_watermarks(&mut watermarks, &batch1);
+
+    // Sibling append is ignored; target append is read incrementally.
+    common::append_bytes(&sibling_file, b"{\"type\":\"event_msg\",\"payload\":{}}\n");
+    common::append_bytes(
+        &target_file,
+        b"{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\"}}\n",
+    );
+    let streams2 = discover_streams(Some(&target_file), Some("codex"), None).unwrap();
+    let batch2 = read_deltas(&streams2, &watermarks).unwrap();
+    assert_eq!(batch2.lines.len(), 1);
+    assert!(batch2.lines[0].line.contains("token_count"));
+}

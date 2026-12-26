@@ -1,8 +1,8 @@
 //! Generic JSONL trace discovery and rewrite-aware incremental delta reader.
 
-use std::path::Path;
+use std::path::{Component, Path};
 
-use crate::error::Result;
+use crate::error::{Result, TailError};
 use crate::framing::emit_complete_jsonl_lines;
 use crate::fs_utils::{
     compute_sha256_hex, default_session_id, metadata_mtime_ns, open_if_exists,
@@ -39,6 +39,36 @@ pub(crate) trait JsonlDiscoveryHooks {
     fn extract_session_id(&self, file_path: &Path, rel_parts: &[String]) -> String {
         default_session_id(file_path, rel_parts)
     }
+}
+
+/// Emit a single trace stream for an explicit `.jsonl` file path via `hooks`.
+pub(crate) fn discover_single_jsonl_file<H: JsonlDiscoveryHooks>(
+    hooks: &H,
+    file_path: &Path,
+    out: &mut Vec<DiscoveredTraceStream>,
+) -> Result<()> {
+    let is_jsonl = file_path
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().ends_with(TRACE_JSONL_SUFFIX));
+    if !is_jsonl {
+        return Err(TailError::InvalidInput(format!(
+            "single-file trace root '{}' must end with '{TRACE_JSONL_SUFFIX}'",
+            file_path.display()
+        )));
+    }
+    let rel_parts: Vec<String> = file_path
+        .components()
+        .filter_map(|c| match c {
+            Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect();
+    let session_id = hooks.extract_session_id(file_path, &rel_parts);
+    if let Some(stream) = try_build_single_file_stream(hooks.harness_name(), session_id, file_path)
+    {
+        out.push(stream);
+    }
+    Ok(())
 }
 
 /// Recursively walk `root_dir`, emitting discovered `.jsonl` streams via `hooks`.
@@ -200,6 +230,10 @@ impl TraceTailer for GenericJsonlTailer {
         out: &mut Vec<DiscoveredTraceStream>,
     ) -> Result<()> {
         walk_jsonl_dir(self, root_dir, default_layout, out)
+    }
+
+    fn discover_file(&self, file_path: &Path, out: &mut Vec<DiscoveredTraceStream>) -> Result<()> {
+        discover_single_jsonl_file(self, file_path, out)
     }
 
     fn read_delta(
