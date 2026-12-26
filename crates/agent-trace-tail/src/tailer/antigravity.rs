@@ -5,7 +5,10 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::error::Result;
 use crate::framing::emit_complete_jsonl_lines;
-use crate::fs_utils::{compute_sha256_hex, metadata_mtime_ns, read_file_range};
+use crate::fs_utils::{
+    compute_sha256_hex, metadata_mtime_ns, prefix_matches_previous, read_delta_reusing_prefix,
+    read_file_range,
+};
 use crate::tailer::jsonl::{read_single_file_delta, walk_jsonl_dir, JsonlDiscoveryHooks};
 use crate::tailer::TraceTailer;
 use crate::types::{
@@ -243,10 +246,12 @@ fn read_chunk_directory_delta(
         &chunk_sizes,
         total_size,
         &first_prefix_buf,
+        &current_prefix_hash,
     );
 
     let mut chunk_stream_offset: u64 = chunk_sizes[..start_chunk_idx].iter().copied().sum();
     let mut final_acked_offset = start_offset;
+    let mut first_prefix_opt = Some(first_prefix_buf);
 
     for (idx, name) in chunks.iter().enumerate().skip(start_chunk_idx) {
         let is_last_chunk = idx + 1 == chunks.len();
@@ -257,15 +262,13 @@ fn read_chunk_directory_delta(
         };
         let chunk_size = chunk_sizes[idx];
 
-        let mut opened_chunk;
-        let active_file = if idx == 0 {
-            &mut first_file
+        let delta_buf = if idx == 0 {
+            let prefix = first_prefix_opt.take().unwrap_or_default();
+            read_delta_reusing_prefix(&mut first_file, chunk_start, chunk_size, prefix)?
         } else {
-            opened_chunk = File::open(stream.path.join(name))?;
-            &mut opened_chunk
+            let mut opened_chunk = File::open(stream.path.join(name))?;
+            read_file_range(&mut opened_chunk, chunk_start, chunk_size)?
         };
-
-        let delta_buf = read_file_range(active_file, chunk_start, chunk_size)?;
         let consumed = emit_complete_jsonl_lines(
             stream,
             generation,
@@ -315,6 +318,7 @@ fn resolve_resume_position(
     chunk_sizes: &[u64],
     total_size: u64,
     first_prefix_buf: &[u8],
+    current_prefix_hash: &str,
 ) -> (u64, usize, u64, Vec<u8>) {
     let Some(wm) = existing else {
         return (1, 0, 0, Vec::new());
@@ -324,20 +328,13 @@ fn resolve_resume_position(
         return (wm.generation + 1, 0, 0, Vec::new());
     };
 
-    let mut rewritten = total_size < wm.last_size;
-    if !rewritten && cursor.first_chunk_size > 0 {
-        if let Some(prev_hash) = wm.prefix_4k_sha256.as_deref().filter(|s| !s.is_empty()) {
-            let prev_prefix_len = usize::try_from(cursor.first_chunk_size)
-                .unwrap_or(TRACE_PREFIX_HASH_BYTES)
-                .min(TRACE_PREFIX_HASH_BYTES);
-            if first_prefix_buf.len() < prev_prefix_len {
-                rewritten = true;
-            } else {
-                let prev_slice_hash = compute_sha256_hex(&first_prefix_buf[..prev_prefix_len]);
-                rewritten = prev_slice_hash != prev_hash;
-            }
-        }
-    }
+    let rewritten = total_size < wm.last_size
+        || !prefix_matches_previous(
+            first_prefix_buf,
+            current_prefix_hash,
+            cursor.first_chunk_size,
+            wm.prefix_4k_sha256.as_deref(),
+        );
 
     if !rewritten {
         if let Some(found_idx) = chunks.iter().position(|c| c == &cursor.last_chunk_name) {

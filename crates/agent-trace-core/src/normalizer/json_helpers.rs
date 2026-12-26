@@ -86,7 +86,7 @@ pub(crate) fn extract_text_content(val: &Value) -> String {
 
 /// Parse Anthropic/OpenAI/Claude/Cursor-style content (string or array of
 /// `text`/`input_text`/`output_text`/`thinking`/`reasoning`/`tool_use`/`tool_result` blocks).
-pub(crate) fn parse_content_blocks(val: &Value, step: &mut NormalizedStep) {
+pub(crate) fn parse_content_blocks(val: &mut Value, step: &mut NormalizedStep) {
     match val {
         Value::String(s) => append_text_line(&mut step.message, s),
         Value::Array(blocks) => {
@@ -102,7 +102,7 @@ pub(crate) fn parse_content_blocks(val: &Value, step: &mut NormalizedStep) {
     }
 }
 
-fn parse_single_content_block(block: &Map<String, Value>, step: &mut NormalizedStep) {
+fn parse_single_content_block(block: &mut Map<String, Value>, step: &mut NormalizedStep) {
     let block_type = get_str(block, "type").unwrap_or("");
     match block_type {
         "" | "text" | "input_text" | "output_text" => {
@@ -116,10 +116,9 @@ fn parse_single_content_block(block: &Map<String, Value>, step: &mut NormalizedS
             }
         }
         "tool_use" => {
-            let call_id = get_str(block, "id").unwrap_or("");
-            let name = get_str(block, "name").unwrap_or("");
-            let call =
-                AtifToolCall::from_arguments_value(call_id, name, block.get("input").cloned());
+            let call_id = get_str(block, "id").unwrap_or("").to_owned();
+            let name = get_str(block, "name").unwrap_or("").to_owned();
+            let call = AtifToolCall::from_arguments_value(call_id, name, block.remove("input"));
             step.tool_calls.push(call);
         }
         "tool_result" => {
@@ -186,14 +185,14 @@ mod tests {
     #[test]
     fn parse_content_blocks_handles_text_thinking_tool_use_and_tool_result() {
         let mut step = NormalizedStep::default();
-        let blocks = json!([
+        let mut blocks = json!([
             {"type": "thinking", "thinking": "first plan"},
             {"type": "text", "text": "hello"},
             {"type": "output_text", "text": "world"},
             {"type": "tool_use", "id": "tu_1", "name": "Read", "input": {"path": "a.rs"}},
             {"type": "tool_result", "tool_use_id": "tu_1", "content": [{"text": "file body"}]}
         ]);
-        parse_content_blocks(&blocks, &mut step);
+        parse_content_blocks(&mut blocks, &mut step);
 
         assert_eq!(step.reasoning_content.as_deref(), Some("first plan"));
         assert_eq!(step.message, "hello\nworld");

@@ -38,7 +38,7 @@ impl TraceNormalizer for GenericJsonlNormalizer {
 }
 
 /// Normalize an already-parsed JSON object using generic ATIF / chat-JSONL heuristics.
-pub(crate) fn normalize_generic_object(root: Map<String, Value>) -> ParsedLine {
+pub(crate) fn normalize_generic_object(mut root: Map<String, Value>) -> ParsedLine {
     let mut step = NormalizedStep {
         timestamp: get_str(&root, "timestamp").map(str::to_owned),
         source: AtifSource::normalize(
@@ -48,12 +48,12 @@ pub(crate) fn normalize_generic_object(root: Map<String, Value>) -> ParsedLine {
         ..NormalizedStep::default()
     };
 
-    if let Some(msg) = root.get("message") {
-        if let Some(msg_obj) = msg.as_object() {
+    if let Some(msg) = root.get_mut("message") {
+        if let Some(msg_obj) = msg.as_object_mut() {
             if step.model_name.is_none() {
                 step.model_name = get_str(msg_obj, "model").map(str::to_owned);
             }
-            if let Some(content) = msg_obj.get("content") {
+            if let Some(content) = msg_obj.get_mut("content") {
                 parse_content_blocks(content, &mut step);
             }
             if let Some(usage) = msg_obj.get("usage") {
@@ -64,7 +64,7 @@ pub(crate) fn normalize_generic_object(root: Map<String, Value>) -> ParsedLine {
         }
     }
 
-    if let Some(content) = root.get("content") {
+    if let Some(content) = root.get_mut("content") {
         parse_content_blocks(content, &mut step);
     }
     if let Some(text) = get_str(&root, "text") {
@@ -74,14 +74,18 @@ pub(crate) fn normalize_generic_object(root: Map<String, Value>) -> ParsedLine {
         append_opt_text_line(&mut step.reasoning_content, reasoning);
     }
 
-    if let Some(tool_calls) = root.get("tool_calls").and_then(Value::as_array) {
+    if let Some(tool_calls) = root.get_mut("tool_calls").and_then(Value::as_array_mut) {
         for item in tool_calls {
-            let Some(obj) = item.as_object() else {
+            let Some(obj) = item.as_object_mut() else {
                 continue;
             };
-            let call_id = get_first_str(obj, &["tool_call_id", "id"]).unwrap_or("");
-            let func_name = get_first_str(obj, &["function_name", "name"]).unwrap_or("");
-            let args = obj.get("arguments").or_else(|| obj.get("input")).cloned();
+            let call_id = get_first_str(obj, &["tool_call_id", "id"])
+                .unwrap_or("")
+                .to_owned();
+            let func_name = get_first_str(obj, &["function_name", "name"])
+                .unwrap_or("")
+                .to_owned();
+            let args = obj.remove("arguments").or_else(|| obj.remove("input"));
             step.tool_calls
                 .push(AtifToolCall::from_arguments_value(call_id, func_name, args));
         }
@@ -128,9 +132,9 @@ pub(crate) fn normalize_generic_object(root: Map<String, Value>) -> ParsedLine {
         || !step.metrics.is_empty();
 
     if has_content {
-        if let Some(extra) = root.get("extra").and_then(Value::as_object) {
+        if let Some(Value::Object(extra)) = root.remove("extra") {
             if !extra.is_empty() {
-                step.extra = Some(extra.clone());
+                step.extra = Some(extra);
             }
         }
     } else {

@@ -33,10 +33,15 @@ pub enum AtifSource {
 impl AtifSource {
     /// Map raw harness role/speaker strings into an ATIF-v1.8 source.
     pub fn normalize(raw_role: &str) -> Self {
-        match raw_role.trim().to_ascii_lowercase().as_str() {
-            "user" | "human" => Self::User,
-            "system" | "developer" => Self::System,
-            _ => Self::Agent,
+        let trimmed = raw_role.trim();
+        if trimmed.eq_ignore_ascii_case("user") || trimmed.eq_ignore_ascii_case("human") {
+            Self::User
+        } else if trimmed.eq_ignore_ascii_case("system")
+            || trimmed.eq_ignore_ascii_case("developer")
+        {
+            Self::System
+        } else {
+            Self::Agent
         }
     }
 

@@ -19,16 +19,16 @@ pub const CLAUDE_CODE_HARNESS: &str = "claude-code";
 pub struct ClaudeCodeNormalizer;
 
 impl TraceNormalizer for ClaudeCodeNormalizer {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         CLAUDE_CODE_HARNESS
     }
 
     fn parse_line(&self, line: &str) -> Result<ParsedLine> {
-        let root = parse_json_object(line)?;
-        let entry_type = get_str(&root, "type").unwrap_or("");
+        let mut root = parse_json_object(line)?;
+        let entry_type = get_str(&root, "type").unwrap_or("").to_owned();
 
         if matches!(
-            entry_type,
+            entry_type.as_str(),
             "progress" | "file-history-snapshot" | "queue-operation"
         ) {
             return Ok(ParsedLine::default());
@@ -50,25 +50,26 @@ impl TraceNormalizer for ClaudeCodeNormalizer {
             });
         }
 
-        let Some(msg) = root.get("message").and_then(Value::as_object) else {
+        let cost_usd = get_f64(&root, "costUSD").or_else(|| get_f64(&root, "cost_usd"));
+        let Some(Value::Object(mut msg)) = root.remove("message") else {
             return Ok(normalize_generic_object(root));
         };
 
-        let role = get_str(msg, "role").unwrap_or(entry_type);
+        let role = get_str(&msg, "role").unwrap_or(&entry_type);
         let mut step = NormalizedStep {
             timestamp: timestamp.clone(),
             source: AtifSource::normalize(role),
-            model_name: get_str(msg, "model").map(str::to_owned),
+            model_name: get_str(&msg, "model").map(str::to_owned),
             ..NormalizedStep::default()
         };
 
-        if let Some(content) = msg.get("content") {
+        if let Some(content) = msg.get_mut("content") {
             parse_content_blocks(content, &mut step);
         }
         if let Some(usage) = msg.get("usage") {
             parse_token_metrics(usage, &mut step.metrics);
         }
-        if let Some(cost_usd) = get_f64(&root, "costUSD").or_else(|| get_f64(&root, "cost_usd")) {
+        if let Some(cost_usd) = cost_usd {
             step.metrics.cost_usd = Some(cost_usd);
         }
 

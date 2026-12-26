@@ -20,24 +20,36 @@ pub const CODEX_HARNESS: &str = "codex";
 pub struct CodexNormalizer;
 
 impl TraceNormalizer for CodexNormalizer {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         CODEX_HARNESS
     }
 
     fn parse_line(&self, line: &str) -> Result<ParsedLine> {
-        let root = parse_json_object(line)?;
+        let mut root = parse_json_object(line)?;
         let entry_type = get_str(&root, "type").unwrap_or("");
-        let Some(payload) = root.get("payload").and_then(Value::as_object) else {
+        if !matches!(
+            entry_type,
+            "session_meta" | "turn_context" | "event_msg" | "response_item"
+        ) {
             return Ok(normalize_generic_object(root));
-        };
+        }
+
+        let is_payload_obj = root.get("payload").is_some_and(Value::is_object);
+        if !is_payload_obj {
+            return Ok(normalize_generic_object(root));
+        }
 
         let timestamp = get_str(&root, "timestamp").map(str::to_owned);
+        let entry_type = entry_type.to_owned();
+        let Some(Value::Object(mut payload)) = root.remove("payload") else {
+            unreachable!("checked is_object above");
+        };
 
-        match entry_type {
-            "session_meta" | "turn_context" => Ok(parse_session_meta(payload, timestamp)),
-            "event_msg" => Ok(parse_event_msg(payload, timestamp)),
-            "response_item" => Ok(parse_response_item(payload, timestamp)),
-            _ => Ok(normalize_generic_object(root)),
+        match entry_type.as_str() {
+            "session_meta" | "turn_context" => Ok(parse_session_meta(&payload, timestamp)),
+            "event_msg" => Ok(parse_event_msg(&payload, timestamp)),
+            "response_item" => Ok(parse_response_item(&mut payload, timestamp)),
+            _ => unreachable!("matched above"),
         }
     }
 }
@@ -93,18 +105,18 @@ fn parse_event_msg(payload: &Map<String, Value>, timestamp: Option<String>) -> P
     }
 }
 
-fn parse_response_item(payload: &Map<String, Value>, timestamp: Option<String>) -> ParsedLine {
-    let item_type = get_str(payload, "type").unwrap_or("");
+fn parse_response_item(payload: &mut Map<String, Value>, timestamp: Option<String>) -> ParsedLine {
+    let item_type = get_str(payload, "type").unwrap_or("").to_owned();
     let mut step = NormalizedStep {
         timestamp: timestamp.clone(),
         source: AtifSource::Agent,
         ..NormalizedStep::default()
     };
 
-    match item_type {
+    match item_type.as_str() {
         "message" => {
             step.source = AtifSource::normalize(get_str(payload, "role").unwrap_or(""));
-            if let Some(content) = payload.get("content") {
+            if let Some(content) = payload.get_mut("content") {
                 parse_content_blocks(content, &mut step);
             }
         }
@@ -126,12 +138,11 @@ fn parse_response_item(payload: &Map<String, Value>, timestamp: Option<String>) 
             }
         }
         "function_call" | "custom_tool_call" => {
-            let call_id = get_str(payload, "call_id").unwrap_or("");
-            let name = get_str(payload, "name").unwrap_or("");
+            let call_id = get_str(payload, "call_id").unwrap_or("").to_owned();
+            let name = get_str(payload, "name").unwrap_or("").to_owned();
             let args = payload
-                .get("arguments")
-                .or_else(|| payload.get("input"))
-                .cloned();
+                .remove("arguments")
+                .or_else(|| payload.remove("input"));
             step.tool_calls
                 .push(AtifToolCall::from_arguments_value(call_id, name, args));
         }

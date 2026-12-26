@@ -53,7 +53,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```rust
 use std::collections::HashMap;
 
-use agent_trace_core::{create_normalizer, TrajectoryBuilder};
+use agent_trace_core::{create_normalizer, TraceNormalizer, TrajectoryBuilder};
 use agent_trace_tail::{discover_streams, read_deltas, FileWatermarkState};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -67,9 +67,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         watermarks.insert(wm.file_key.clone(), wm);
     }
 
+    let mut normalizers: HashMap<&str, Box<dyn TraceNormalizer>> = HashMap::new();
     let mut builders: HashMap<(String, String), TrajectoryBuilder> = HashMap::new();
     for delta in &batch.lines {
-        let normalizer = create_normalizer(&delta.harness);
+        let normalizer = normalizers
+            .entry(delta.harness.as_str())
+            .or_insert_with(|| create_normalizer(&delta.harness));
         let builder = builders
             .entry((delta.harness.clone(), delta.session_id.clone()))
             .or_insert_with(|| TrajectoryBuilder::new(&delta.harness, &delta.session_id));

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 use crate::error::Result;
-use crate::fs_utils::strip_jsonl_suffix;
+use crate::fs_utils::default_session_id;
 use crate::tailer::jsonl::{read_single_file_delta, walk_jsonl_dir, JsonlDiscoveryHooks};
 use crate::tailer::TraceTailer;
 use crate::types::{DiscoveredTraceStream, FileWatermarkState, TraceDeltaBatch};
@@ -23,15 +23,7 @@ impl JsonlDiscoveryHooks for CodexTailer {
     }
 
     fn extract_session_id(&self, file_path: &Path, rel_parts: &[String]) -> String {
-        let filename = rel_parts.last().map_or_else(
-            || {
-                file_path
-                    .file_name()
-                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
-            },
-            Clone::clone,
-        );
-        let stem = strip_jsonl_suffix(&filename);
+        let stem = default_session_id(file_path, rel_parts);
         // Rollout filenames end with a hyphenated UUID, e.g. `rollout-2026-03-20T10-00-00-<uuid>`.
         if let Some(start) = stem.len().checked_sub(UUID_HYPHENATED_LEN) {
             if stem.is_char_boundary(start) {
@@ -41,7 +33,7 @@ impl JsonlDiscoveryHooks for CodexTailer {
                 }
             }
         }
-        stem.to_owned()
+        stem
     }
 }
 

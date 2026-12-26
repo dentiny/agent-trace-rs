@@ -20,23 +20,26 @@ pub const CURSOR_HARNESS: &str = "cursor";
 pub struct CursorNormalizer;
 
 impl TraceNormalizer for CursorNormalizer {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         CURSOR_HARNESS
     }
 
     fn parse_line(&self, line: &str) -> Result<ParsedLine> {
-        let root = parse_json_object(line)?;
-        let Some(msg) = root.get("message").and_then(Value::as_object) else {
+        let mut root = parse_json_object(line)?;
+        if !root.get("message").is_some_and(Value::is_object) {
             return Ok(normalize_generic_object(root));
+        }
+        let Some(Value::Object(mut msg)) = root.remove("message") else {
+            unreachable!("checked is_object above");
         };
 
         let timestamp = get_str(&root, "timestamp").map(str::to_owned);
         let raw_role = get_str(&root, "role")
-            .or_else(|| get_str(msg, "role"))
+            .or_else(|| get_str(&msg, "role"))
             .or_else(|| get_str(&root, "type"))
             .unwrap_or("");
 
-        let model_name = get_first_str(msg, &["model", "model_name"])
+        let model_name = get_first_str(&msg, &["model", "model_name"])
             .or_else(|| get_first_str(&root, &["model", "model_name"]))
             .map(str::to_owned);
 
@@ -47,7 +50,7 @@ impl TraceNormalizer for CursorNormalizer {
             ..NormalizedStep::default()
         };
 
-        if let Some(content) = msg.get("content") {
+        if let Some(content) = msg.get_mut("content") {
             parse_content_blocks(content, &mut step);
         }
         if let Some(usage) = msg.get("usage").or_else(|| root.get("usage")) {
