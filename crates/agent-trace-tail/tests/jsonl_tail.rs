@@ -114,6 +114,21 @@ fn custom_harness_without_root_dir_returns_invalid_input() {
 }
 
 #[test]
+fn single_file_root_validates_harness_and_jsonl_extension() {
+    let dir = TempDir::new().unwrap();
+    let jsonl_file = dir.path().join("session.jsonl");
+    let zst_file = dir.path().join("session.jsonl.zst");
+    fs::write(&jsonl_file, "{\"step\":1}\n").unwrap();
+    fs::write(&zst_file, b"compressed").unwrap();
+
+    let err_no_harness = discover_streams(Some(&jsonl_file), None, None).unwrap_err();
+    assert!(err_no_harness.to_string().contains("harness is required"));
+
+    let err_bad_ext = discover_streams(Some(&zst_file), Some("grok-bot"), None).unwrap_err();
+    assert!(err_bad_ext.to_string().contains(".jsonl"));
+}
+
+#[test]
 fn vanished_file_is_skipped_without_failing_remaining_streams() {
     let dir = TempDir::new().unwrap();
     let gone_file = dir.path().join("a_vanished.jsonl");

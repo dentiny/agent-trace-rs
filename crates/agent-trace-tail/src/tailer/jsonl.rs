@@ -1,8 +1,8 @@
 //! Generic JSONL trace discovery and rewrite-aware incremental delta reader.
 
-use std::path::Path;
+use std::path::{Component, Path};
 
-use crate::error::Result;
+use crate::error::{Result, TailError};
 use crate::framing::emit_complete_jsonl_lines;
 use crate::fs_utils::{
     compute_sha256_hex, default_session_id, metadata_mtime_ns, open_if_exists,
@@ -41,13 +41,42 @@ pub(crate) trait JsonlDiscoveryHooks {
     }
 }
 
-/// Recursively walk `root_dir`, emitting discovered `.jsonl` streams via `hooks`.
+/// Recursively walk `root_dir`, or emit a single stream when `root_dir` is a `.jsonl` file,
+/// via `hooks`.
 pub(crate) fn walk_jsonl_dir<H: JsonlDiscoveryHooks>(
     hooks: &H,
     root_dir: &Path,
     default_layout: bool,
     out: &mut Vec<DiscoveredTraceStream>,
 ) -> Result<()> {
+    if root_dir.is_file() {
+        let is_jsonl = root_dir
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().ends_with(TRACE_JSONL_SUFFIX));
+        if !is_jsonl {
+            return Err(TailError::InvalidInput(format!(
+                "single-file trace root '{}' must end with '{TRACE_JSONL_SUFFIX}'",
+                root_dir.display()
+            )));
+        }
+        let rel_parts: Vec<String> = root_dir
+            .components()
+            .filter_map(|c| match c {
+                Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
+                _ => None,
+            })
+            .collect();
+        if hooks.should_include_file(&rel_parts, default_layout) {
+            let session_id = hooks.extract_session_id(root_dir, &rel_parts);
+            if let Some(stream) =
+                try_build_single_file_stream(hooks.harness_name(), session_id, root_dir)
+            {
+                out.push(stream);
+            }
+        }
+        return Ok(());
+    }
+
     let mut rel_parts = Vec::new();
     walk_recursive(hooks, root_dir, default_layout, &mut rel_parts, out)
 }

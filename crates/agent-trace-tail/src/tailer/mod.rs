@@ -25,7 +25,7 @@ pub use cursor::CursorTailer;
 pub use jsonl::GenericJsonlTailer;
 
 use crate::error::{Result, TailError};
-use crate::fs_utils::resolve_existing_dir;
+use crate::fs_utils::{resolve_existing_dir, resolve_existing_path};
 use crate::types::{DiscoveredTraceStream, FileWatermarkState, ReadOptions, TraceDeltaBatch};
 
 /// Discovers and incrementally tails JSONL trace streams for a specific coding-agent harness.
@@ -115,17 +115,19 @@ pub fn create_tailer(harness: &str) -> Box<dyn TraceTailer> {
 /// Discover coding-agent trace streams on disk.
 ///
 /// - When `harness_filter` is `Some(name)`: scans `root_dir` directly as that harness's trace
-///   directory, or falls back to the harness's `default_root(home_dir)` when `root_dir` is `None`.
-/// - When `harness_filter` is `None`: treats `root_dir` (or `home_dir`) as a home-style root and
-///   scans all compiled-in built-in harnesses whose default subdirectories exist.
+///   directory or single `.jsonl` file, or falls back to the harness's `default_root(home_dir)`
+///   when `root_dir` is `None`.
+/// - When `harness_filter` is `None`: treats `root_dir` (or `home_dir`) as a home-style root
+///   directory and scans all compiled-in built-in harnesses whose default subdirectories exist.
 ///
 /// Returned streams are sorted deterministically by `(harness, session_id, file_key)`.
 ///
 /// # Errors
 ///
 /// Returns [`TailError::RootNotFound`] if an explicit `root_dir` does not exist,
-/// [`TailError::InvalidInput`] if a custom harness is requested without `root_dir` or if
-/// `home_dir` cannot be resolved, or [`TailError::Io`] on filesystem errors.
+/// [`TailError::InvalidInput`] if a custom harness is requested without `root_dir`, if a single
+/// file is passed without `harness_filter` or without a `.jsonl` extension, or if `home_dir`
+/// cannot be resolved, or [`TailError::Io`] on filesystem errors.
 pub fn discover_streams(
     root_dir: Option<&Path>,
     harness_filter: Option<&str>,
@@ -135,8 +137,8 @@ pub fn discover_streams(
 
     if let Some(harness_name) = harness_filter.filter(|s| !s.trim().is_empty()) {
         let tailer = create_tailer(harness_name);
-        if let Some(dir) = root_dir {
-            let resolved = resolve_existing_dir(dir)?;
+        if let Some(path) = root_dir {
+            let resolved = resolve_existing_path(path)?;
             tailer.discover(&resolved, false, &mut streams)?;
         } else {
             let home = resolve_home_dir(home_dir)?;
@@ -151,7 +153,14 @@ pub fn discover_streams(
         }
     } else {
         let home_root = match root_dir {
-            Some(dir) => resolve_existing_dir(dir)?,
+            Some(path) => {
+                if path.is_file() {
+                    return Err(TailError::InvalidInput(
+                        "harness is required when root_dir points to a single file".to_owned(),
+                    ));
+                }
+                resolve_existing_dir(path)?
+            }
             None => resolve_home_dir(home_dir)?,
         };
         for tailer in builtin_tailers() {
