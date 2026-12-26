@@ -86,13 +86,3 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
-
-## Development
-
-```sh
-cargo fmt --all -- --check
-cargo clippy --workspace --all-features --all-targets -- -D warnings
-cargo test --workspace --all-features
-cargo test -p agent-trace-core --no-default-features
-cargo test -p agent-trace-tail --no-default-features
-```
