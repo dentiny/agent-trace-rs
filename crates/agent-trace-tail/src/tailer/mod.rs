@@ -1,11 +1,15 @@
 //! Pluggable multi-harness trace stream discovery and incremental delta readers.
 
+#[cfg(feature = "claude-code")]
+pub mod claude_code;
 pub mod jsonl;
 
 use std::collections::HashMap;
 use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "claude-code")]
+pub use claude_code::ClaudeCodeTailer;
 pub use jsonl::GenericJsonlTailer;
 
 use crate::error::{Result, TailError};
@@ -51,13 +55,20 @@ pub trait TraceTailer: Send + Sync {
 
 /// Return all compiled-in built-in harness tailers.
 pub fn builtin_tailers() -> Vec<Box<dyn TraceTailer>> {
-    Vec::new()
+    vec![
+        #[cfg(feature = "claude-code")]
+        Box::new(ClaudeCodeTailer),
+    ]
 }
 
 /// Create a tailer for `harness`, falling back to [`GenericJsonlTailer`] for custom or
 /// feature-disabled harnesses.
 pub fn create_tailer(harness: &str) -> Box<dyn TraceTailer> {
-    Box::new(GenericJsonlTailer::new(harness))
+    match harness {
+        #[cfg(feature = "claude-code")]
+        "claude-code" => Box::new(ClaudeCodeTailer),
+        _ => Box::new(GenericJsonlTailer::new(harness)),
+    }
 }
 
 /// Discover coding-agent trace streams on disk.
