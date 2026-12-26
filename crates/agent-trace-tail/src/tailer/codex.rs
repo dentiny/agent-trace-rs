@@ -8,7 +8,7 @@ use crate::error::Result;
 use crate::fs_utils::default_session_id;
 use crate::tailer::jsonl::{read_single_file_delta, walk_jsonl_dir, JsonlDiscoveryHooks};
 use crate::tailer::TraceTailer;
-use crate::types::{DiscoveredTraceStream, FileWatermarkState, TraceDeltaBatch};
+use crate::types::{DiscoveredTraceStream, FileWatermarkState, ReadOptions, TraceDeltaBatch};
 
 /// Length of a standard hyphenated UUID string (`8-4-4-4-12`).
 const UUID_HYPHENATED_LEN: usize = 36;
@@ -61,7 +61,17 @@ impl TraceTailer for CodexTailer {
         existing: Option<&FileWatermarkState>,
         batch: &mut TraceDeltaBatch,
     ) -> Result<()> {
-        read_single_file_delta(stream, existing, batch)
+        read_single_file_delta(stream, existing, None, batch)
+    }
+
+    fn read_delta_with_options(
+        &self,
+        stream: &DiscoveredTraceStream,
+        existing: Option<&FileWatermarkState>,
+        options: &ReadOptions,
+        batch: &mut TraceDeltaBatch,
+    ) -> Result<()> {
+        read_single_file_delta(stream, existing, options.max_bytes_per_stream, batch)
     }
 }
 

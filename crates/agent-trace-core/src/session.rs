@@ -143,7 +143,7 @@ impl SessionMetadata {
     }
 
     /// Move non-empty fields from an owned `other` into `self` without extra string allocations.
-    pub(crate) fn merge_from_owned(&mut self, other: Self) {
+    pub fn merge_from_owned(&mut self, other: Self) {
         move_if_non_empty(&mut self.session_id, other.session_id);
         move_if_non_empty(&mut self.workspace_uri, other.workspace_uri);
         move_if_non_empty(&mut self.git_repo, other.git_repo);

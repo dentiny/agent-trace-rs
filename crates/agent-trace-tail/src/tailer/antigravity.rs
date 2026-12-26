@@ -6,13 +6,13 @@ use std::path::{Component, Path, PathBuf};
 use crate::error::Result;
 use crate::framing::emit_complete_jsonl_lines;
 use crate::fs_utils::{
-    compute_sha256_hex, metadata_mtime_ns, prefix_matches_previous, read_delta_reusing_prefix,
-    read_file_range,
+    compute_sha256_hex, is_skippable_fs_err, metadata_mtime_ns, open_if_exists,
+    prefix_matches_previous, read_bounded_delta_reusing_prefix, read_dir_entries, read_file_range,
 };
 use crate::tailer::jsonl::{read_single_file_delta, walk_jsonl_dir, JsonlDiscoveryHooks};
 use crate::tailer::TraceTailer;
 use crate::types::{
-    DiscoveredTraceStream, FileWatermarkState, TraceDeltaBatch, TRACE_JSONL_SUFFIX,
+    DiscoveredTraceStream, FileWatermarkState, ReadOptions, TraceDeltaBatch, TRACE_JSONL_SUFFIX,
     TRACE_PREFIX_HASH_BYTES,
 };
 
@@ -85,9 +85,8 @@ fn extract_chunk_session_id(canonical_dir: &Path) -> String {
 
 fn list_sorted_chunk_names(dir: &Path) -> Result<Vec<String>> {
     let mut chunks = Vec::new();
-    for entry_res in fs::read_dir(dir)? {
-        let entry = entry_res?;
-        if !entry.file_type()?.is_file() {
+    for (entry, file_type) in read_dir_entries(dir)? {
+        if !file_type.is_file() {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -125,9 +124,8 @@ impl JsonlDiscoveryHooks for AntigravityTailer {
         let mut total_size = 0u64;
         let mut max_mtime_ns = 0i64;
         let mut found_any = false;
-        for entry_res in fs::read_dir(dir)? {
-            let entry = entry_res?;
-            if !entry.file_type()?.is_file() {
+        for (entry, file_type) in read_dir_entries(dir)? {
+            if !file_type.is_file() {
                 continue;
             }
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -144,7 +142,11 @@ impl JsonlDiscoveryHooks for AntigravityTailer {
             return Ok(true);
         }
 
-        let canonical_dir = fs::canonicalize(dir)?;
+        let canonical_dir = match fs::canonicalize(dir) {
+            Ok(path) => path,
+            Err(err) if is_skippable_fs_err(&err) => return Ok(true),
+            Err(err) => return Err(err.into()),
+        };
         let file_key = canonical_dir.to_string_lossy().into_owned();
         let session_id = extract_chunk_session_id(&canonical_dir);
         out.push(DiscoveredTraceStream {
@@ -183,92 +185,178 @@ impl TraceTailer for AntigravityTailer {
         existing: Option<&FileWatermarkState>,
         batch: &mut TraceDeltaBatch,
     ) -> Result<()> {
-        if !stream.path.is_dir() {
-            return read_single_file_delta(stream, existing, batch);
-        }
-        read_chunk_directory_delta(stream, existing, batch)
+        self.read_delta_with_options(stream, existing, &ReadOptions::default(), batch)
     }
+
+    fn read_delta_with_options(
+        &self,
+        stream: &DiscoveredTraceStream,
+        existing: Option<&FileWatermarkState>,
+        options: &ReadOptions,
+        batch: &mut TraceDeltaBatch,
+    ) -> Result<()> {
+        if !stream.path.is_dir() {
+            return read_single_file_delta(stream, existing, options.max_bytes_per_stream, batch);
+        }
+        read_chunk_directory_delta(stream, existing, options.max_bytes_per_stream, batch)
+    }
+}
+
+struct ChunkDirectorySnapshot {
+    first_file: File,
+    first_size: u64,
+    first_prefix_buf: Option<Vec<u8>>,
+    current_prefix_hash: String,
+    chunk_sizes: Vec<u64>,
+    total_size: u64,
+    max_mtime_ns: i64,
+}
+
+impl ChunkDirectorySnapshot {
+    fn open(dir: &Path, chunks: &[String]) -> Result<Option<Self>> {
+        let Some((mut first_file, first_meta)) = open_if_exists(&dir.join(&chunks[0]))? else {
+            return Ok(None);
+        };
+        let first_size = first_meta.len();
+        let first_prefix_end =
+            first_size.min(u64::try_from(TRACE_PREFIX_HASH_BYTES).unwrap_or(u64::MAX));
+        let first_prefix_buf = read_file_range(&mut first_file, 0, first_prefix_end)?;
+        let current_prefix_hash = compute_sha256_hex(&first_prefix_buf);
+
+        let mut total_size = first_size;
+        let mut max_mtime_ns = metadata_mtime_ns(&first_meta);
+        let mut chunk_sizes = vec![0u64; chunks.len()];
+        chunk_sizes[0] = first_size;
+        for (idx, name) in chunks.iter().enumerate().skip(1) {
+            if let Ok(meta) = fs::metadata(dir.join(name)) {
+                chunk_sizes[idx] = meta.len();
+                total_size = total_size.saturating_add(meta.len());
+                max_mtime_ns = max_mtime_ns.max(metadata_mtime_ns(&meta));
+            }
+        }
+
+        Ok(Some(Self {
+            first_file,
+            first_size,
+            first_prefix_buf: Some(first_prefix_buf),
+            current_prefix_hash,
+            chunk_sizes,
+            total_size,
+            max_mtime_ns,
+        }))
+    }
+
+    fn read_chunk_window(
+        &mut self,
+        dir: &Path,
+        idx: usize,
+        name: &str,
+        chunk_start: u64,
+        remaining_cap: Option<u64>,
+    ) -> Result<Option<(Vec<u8>, bool)>> {
+        let chunk_size = self.chunk_sizes[idx];
+        if idx == 0 {
+            let prefix = self.first_prefix_buf.take().unwrap_or_default();
+            return read_bounded_delta_reusing_prefix(
+                &mut self.first_file,
+                chunk_start,
+                chunk_size,
+                prefix,
+                remaining_cap,
+            )
+            .map(Some);
+        }
+        let Some((mut opened_chunk, _)) = open_if_exists(&dir.join(name))? else {
+            return Ok(None);
+        };
+        read_bounded_delta_reusing_prefix(
+            &mut opened_chunk,
+            chunk_start,
+            chunk_size,
+            Vec::new(),
+            remaining_cap,
+        )
+        .map(Some)
+    }
+}
+
+fn is_chunk_dir_unchanged(
+    stream: &DiscoveredTraceStream,
+    existing: Option<&FileWatermarkState>,
+    prev_cursor: Option<&AntigravityCursor>,
+    last_chunk_name: &str,
+) -> bool {
+    let (Some(wm), Some(cursor)) = (existing, prev_cursor) else {
+        return false;
+    };
+    stream.size_bytes == wm.last_size
+        && stream.mtime_ns == wm.last_mtime_ns
+        && cursor.last_chunk_name == last_chunk_name
+        && cursor.carry_over.is_empty()
+        && fs::metadata(stream.path.join(last_chunk_name))
+            .is_ok_and(|last_meta| wm.acked_offset == last_meta.len())
 }
 
 fn read_chunk_directory_delta(
     stream: &DiscoveredTraceStream,
     existing: Option<&FileWatermarkState>,
+    max_bytes: Option<u64>,
     batch: &mut TraceDeltaBatch,
 ) -> Result<()> {
+    if max_bytes == Some(0) {
+        return Ok(());
+    }
     let chunks = list_sorted_chunk_names(&stream.path)?;
-    let (Some(first_chunk_name), Some(last_chunk_name)) = (chunks.first(), chunks.last()) else {
+    let Some(last_chunk_name) = chunks.last() else {
         return Ok(());
     };
 
     let prev_cursor = existing
         .and_then(|wm| wm.cursor_token.as_deref())
         .and_then(AntigravityCursor::parse);
-
-    // Fast-path skip when aggregate metadata is unchanged and the latest chunk is fully acked.
-    if let (Some(wm), Some(cursor)) = (existing, prev_cursor.as_ref()) {
-        if stream.size_bytes == wm.last_size
-            && stream.mtime_ns == wm.last_mtime_ns
-            && cursor.last_chunk_name == *last_chunk_name
-            && cursor.carry_over.is_empty()
-        {
-            if let Ok(last_meta) = fs::metadata(stream.path.join(last_chunk_name)) {
-                if wm.acked_offset == last_meta.len() {
-                    return Ok(());
-                }
-            }
-        }
+    if is_chunk_dir_unchanged(stream, existing, prev_cursor.as_ref(), last_chunk_name) {
+        return Ok(());
     }
 
-    let mut first_file = File::open(stream.path.join(first_chunk_name))?;
-    let first_meta = first_file.metadata()?;
-    let first_size = first_meta.len();
-    let first_prefix_end =
-        first_size.min(u64::try_from(TRACE_PREFIX_HASH_BYTES).unwrap_or(u64::MAX));
-    let first_prefix_buf = read_file_range(&mut first_file, 0, first_prefix_end)?;
-    let current_prefix_hash = compute_sha256_hex(&first_prefix_buf);
-
-    let mut total_size = first_size;
-    let mut max_mtime_ns = metadata_mtime_ns(&first_meta);
-    let mut chunk_sizes = vec![0u64; chunks.len()];
-    chunk_sizes[0] = first_size;
-    for (idx, name) in chunks.iter().enumerate().skip(1) {
-        if let Ok(meta) = fs::metadata(stream.path.join(name)) {
-            chunk_sizes[idx] = meta.len();
-            total_size = total_size.saturating_add(meta.len());
-            max_mtime_ns = max_mtime_ns.max(metadata_mtime_ns(&meta));
-        }
-    }
+    let Some(mut snap) = ChunkDirectorySnapshot::open(&stream.path, &chunks)? else {
+        return Ok(());
+    };
 
     let (generation, start_chunk_idx, start_offset, mut carry_over) = resolve_resume_position(
         existing,
         prev_cursor.as_ref(),
         &chunks,
-        &chunk_sizes,
-        total_size,
-        &first_prefix_buf,
-        &current_prefix_hash,
+        &snap.chunk_sizes,
+        snap.total_size,
+        snap.first_prefix_buf.as_deref().unwrap_or_default(),
+        &snap.current_prefix_hash,
     );
 
-    let mut chunk_stream_offset: u64 = chunk_sizes[..start_chunk_idx].iter().copied().sum();
+    let mut chunk_stream_offset: u64 = snap.chunk_sizes[..start_chunk_idx].iter().copied().sum();
     let mut final_acked_offset = start_offset;
-    let mut first_prefix_opt = Some(first_prefix_buf);
+    let mut final_chunk_name = chunks[start_chunk_idx].clone();
+    let mut bytes_emitted: u64 = 0;
 
     for (idx, name) in chunks.iter().enumerate().skip(start_chunk_idx) {
+        let remaining_cap = max_bytes.map(|cap| cap.saturating_sub(bytes_emitted));
+        if remaining_cap == Some(0) {
+            break;
+        }
+
         let is_last_chunk = idx + 1 == chunks.len();
         let chunk_start = if idx == start_chunk_idx {
             start_offset
         } else {
             0
         };
-        let chunk_size = chunk_sizes[idx];
+        let chunk_size = snap.chunk_sizes[idx];
 
-        let delta_buf = if idx == 0 {
-            let prefix = first_prefix_opt.take().unwrap_or_default();
-            read_delta_reusing_prefix(&mut first_file, chunk_start, chunk_size, prefix)?
-        } else {
-            let mut opened_chunk = File::open(stream.path.join(name))?;
-            read_file_range(&mut opened_chunk, chunk_start, chunk_size)?
+        let Some((delta_buf, hit_cap)) =
+            snap.read_chunk_window(&stream.path, idx, name, chunk_start, remaining_cap)?
+        else {
+            return Ok(());
         };
+
         let consumed = emit_complete_jsonl_lines(
             stream,
             generation,
@@ -277,13 +365,16 @@ fn read_chunk_directory_delta(
             &mut carry_over,
             &mut batch.lines,
         );
+        bytes_emitted = bytes_emitted.saturating_add(u64::try_from(consumed).unwrap_or(u64::MAX));
         chunk_stream_offset = chunk_stream_offset.saturating_add(chunk_size);
+        final_chunk_name.clone_from(name);
 
-        if is_last_chunk {
-            // Active chunk: leave any partial trailing line unacked until its newline arrives.
+        if hit_cap || is_last_chunk {
             final_acked_offset = chunk_start + u64::try_from(consumed).unwrap_or(u64::MAX);
+            if hit_cap {
+                break;
+            }
         } else {
-            // Sealed chunk: carry any incomplete trailing fragment into the next chunk.
             if consumed < delta_buf.len() {
                 carry_over.extend_from_slice(&delta_buf[consumed..]);
             }
@@ -292,9 +383,9 @@ fn read_chunk_directory_delta(
     }
 
     let next_cursor = AntigravityCursor {
-        last_chunk_name: last_chunk_name.clone(),
+        last_chunk_name: final_chunk_name,
         carry_over: String::from_utf8_lossy(&carry_over).into_owned(),
-        first_chunk_size: first_size,
+        first_chunk_size: snap.first_size,
     };
 
     batch.updated_watermarks.push(FileWatermarkState {
@@ -304,9 +395,9 @@ fn read_chunk_directory_delta(
         generation,
         acked_offset: final_acked_offset,
         cursor_token: Some(next_cursor.encode()),
-        prefix_4k_sha256: Some(current_prefix_hash),
-        last_mtime_ns: max_mtime_ns,
-        last_size: total_size,
+        prefix_4k_sha256: Some(snap.current_prefix_hash),
+        last_mtime_ns: snap.max_mtime_ns,
+        last_size: snap.total_size,
     });
     Ok(())
 }

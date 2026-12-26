@@ -4,7 +4,8 @@ use std::collections::HashMap;
 use std::fs;
 
 use agent_trace_tail::{
-    discover_streams, read_deltas, FileWatermarkState, TRACE_PREFIX_HASH_BYTES,
+    discover_streams, read_deltas, read_deltas_with_options, FileWatermarkState, ReadOptions,
+    TRACE_PREFIX_HASH_BYTES,
 };
 use tempfile::TempDir;
 
@@ -110,4 +111,78 @@ fn custom_harness_without_root_dir_returns_invalid_input() {
     let err =
         discover_streams(None, Some("grok-bot"), Some(std::path::Path::new("/tmp"))).unwrap_err();
     assert!(err.to_string().contains("root_dir is required"));
+}
+
+#[test]
+fn vanished_file_is_skipped_without_failing_remaining_streams() {
+    let dir = TempDir::new().unwrap();
+    let gone_file = dir.path().join("a_vanished.jsonl");
+    let kept_file = dir.path().join("b_kept.jsonl");
+    fs::write(&gone_file, "{\"id\":1}\n").unwrap();
+    fs::write(&kept_file, "{\"id\":2}\n").unwrap();
+
+    let streams = discover_streams(Some(dir.path()), Some("grok-bot"), None).unwrap();
+    assert_eq!(streams.len(), 2);
+
+    // Simulate TOCTOU race: file removed between discovery and delta read.
+    fs::remove_file(&gone_file).unwrap();
+
+    let batch = read_deltas(&streams, &HashMap::new()).unwrap();
+    assert_eq!(batch.lines.len(), 1);
+    assert_eq!(batch.lines[0].session_id, "b_kept");
+    assert_eq!(batch.lines[0].line, r#"{"id":2}"#);
+    assert_eq!(batch.updated_watermarks.len(), 1);
+    assert_eq!(batch.updated_watermarks[0].session_id, "b_kept");
+}
+
+#[test]
+fn read_options_bounds_per_stream_and_total_bytes_without_stalling_oversized_lines() {
+    let dir = TempDir::new().unwrap();
+    let file_a = dir.path().join("a_stream.jsonl");
+    let file_b = dir.path().join("b_stream.jsonl");
+
+    // Stream A has a 3-line payload including one oversized line (> 20 bytes cap).
+    let line_a1 = r#"{"a":1}"#;
+    let line_a2 = format!("{{\"a\":2,\"big\":\"{}\"}}", "z".repeat(48));
+    let line_a3 = r#"{"a":3}"#;
+    fs::write(&file_a, format!("{line_a1}\n{line_a2}\n{line_a3}\n")).unwrap();
+    fs::write(&file_b, "{\"b\":1}\n{\"b\":2}\n").unwrap();
+
+    let streams = discover_streams(Some(dir.path()), Some("grok-bot"), None).unwrap();
+    let mut watermarks: HashMap<String, FileWatermarkState> = HashMap::new();
+    let opts = ReadOptions {
+        max_bytes_per_stream: Some(16),
+        max_total_bytes: Some(24),
+    };
+
+    let mut by_session: HashMap<String, Vec<String>> = HashMap::new();
+    let mut passes = 0usize;
+    for _ in 0..10 {
+        let batch = read_deltas_with_options(&streams, &watermarks, &opts).unwrap();
+        if batch.is_empty() {
+            break;
+        }
+        passes += 1;
+        for line in &batch.lines {
+            by_session
+                .entry(line.session_id.clone())
+                .or_default()
+                .push(line.line.clone());
+        }
+        common::apply_watermarks(&mut watermarks, &batch);
+    }
+
+    assert!(passes >= 3, "expected multi-pass catch-up, got {passes}");
+    assert_eq!(
+        by_session.get("a_stream").unwrap(),
+        &vec![line_a1.to_owned(), line_a2, line_a3.to_owned()]
+    );
+    assert_eq!(
+        by_session.get("b_stream").unwrap(),
+        &vec![r#"{"b":1}"#.to_owned(), r#"{"b":2}"#.to_owned()]
+    );
+    // Final pass with unchanged files is a no-op.
+    assert!(read_deltas_with_options(&streams, &watermarks, &opts)
+        .unwrap()
+        .is_empty());
 }

@@ -26,7 +26,7 @@ pub use jsonl::GenericJsonlTailer;
 
 use crate::error::{Result, TailError};
 use crate::fs_utils::resolve_existing_dir;
-use crate::types::{DiscoveredTraceStream, FileWatermarkState, TraceDeltaBatch};
+use crate::types::{DiscoveredTraceStream, FileWatermarkState, ReadOptions, TraceDeltaBatch};
 
 /// Discovers and incrementally tails JSONL trace streams for a specific coding-agent harness.
 pub trait TraceTailer: Send + Sync {
@@ -63,6 +63,23 @@ pub trait TraceTailer: Send + Sync {
         existing: Option<&FileWatermarkState>,
         batch: &mut TraceDeltaBatch,
     ) -> Result<()>;
+
+    /// Read newly-appended complete JSONL records from `stream` honoring `options` (such as
+    /// per-stream byte caps).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TailError::Io`] if reading the underlying file(s) fails.
+    fn read_delta_with_options(
+        &self,
+        stream: &DiscoveredTraceStream,
+        existing: Option<&FileWatermarkState>,
+        options: &ReadOptions,
+        batch: &mut TraceDeltaBatch,
+    ) -> Result<()> {
+        let _ = options;
+        self.read_delta(stream, existing, batch)
+    }
 }
 
 /// Return all compiled-in built-in harness tailers.
@@ -86,7 +103,7 @@ pub fn create_tailer(harness: &str) -> Box<dyn TraceTailer> {
         #[cfg(feature = "antigravity")]
         "antigravity" => Box::new(AntigravityTailer),
         #[cfg(feature = "claude-code")]
-        "claude-code" => Box::new(ClaudeCodeTailer),
+        "claude-code" | "claude_code" => Box::new(ClaudeCodeTailer),
         #[cfg(feature = "codex")]
         "codex" => Box::new(CodexTailer),
         #[cfg(feature = "cursor")]
@@ -155,22 +172,62 @@ pub fn discover_streams(
 /// Read newly-appended complete JSONL delta lines across `streams`, resuming from
 /// `existing_watermarks` keyed by `file_key`.
 ///
+/// Streams that vanish concurrently (`ErrorKind::NotFound`) are skipped gracefully without
+/// failing the batch.
+///
 /// # Errors
 ///
-/// Returns [`TailError::Io`] if reading any stream fails.
+/// Returns [`TailError::Io`] if reading any stream fails with an unrecoverable I/O error.
 pub fn read_deltas<S: BuildHasher>(
     streams: &[DiscoveredTraceStream],
     existing_watermarks: &HashMap<String, FileWatermarkState, S>,
 ) -> Result<TraceDeltaBatch> {
+    read_deltas_with_options(streams, existing_watermarks, &ReadOptions::default())
+}
+
+/// Read newly-appended complete JSONL delta lines across `streams` while enforcing `options`
+/// (such as per-stream and total byte budgets to bound cold-start memory usage).
+///
+/// # Errors
+///
+/// Returns [`TailError::Io`] if reading any stream fails with an unrecoverable I/O error.
+pub fn read_deltas_with_options<S: BuildHasher>(
+    streams: &[DiscoveredTraceStream],
+    existing_watermarks: &HashMap<String, FileWatermarkState, S>,
+    options: &ReadOptions,
+) -> Result<TraceDeltaBatch> {
+    if options.max_total_bytes == Some(0) || options.max_bytes_per_stream == Some(0) {
+        return Ok(TraceDeltaBatch::default());
+    }
+
     let mut tailers: HashMap<&str, Box<dyn TraceTailer>> = HashMap::new();
     let mut batch = TraceDeltaBatch::default();
+    let mut total_bytes_used: u64 = 0;
 
     for stream in streams {
+        let effective_stream_cap = match (options.max_bytes_per_stream, options.max_total_bytes) {
+            (stream_cap, Some(total_cap)) => {
+                let remaining = total_cap.saturating_sub(total_bytes_used);
+                if remaining == 0 {
+                    break;
+                }
+                Some(stream_cap.map_or(remaining, |cap| cap.min(remaining)))
+            }
+            (stream_cap, None) => stream_cap,
+        };
+        let stream_options = ReadOptions {
+            max_bytes_per_stream: effective_stream_cap,
+            max_total_bytes: None,
+        };
+
         let tailer = tailers
             .entry(stream.harness.as_str())
             .or_insert_with(|| create_tailer(&stream.harness));
         let existing = existing_watermarks.get(&stream.file_key);
-        tailer.read_delta(stream, existing, &mut batch)?;
+        let prev_lines = batch.lines.len();
+        tailer.read_delta_with_options(stream, existing, &stream_options, &mut batch)?;
+        let emitted_bytes: u64 = batch.lines[prev_lines..].iter().map(|l| l.line_bytes).sum();
+        total_bytes_used = total_bytes_used.saturating_add(emitted_bytes);
     }
     Ok(batch)
 }
